@@ -47,7 +47,8 @@ export const CompleteScreen: React.FC<Props> = ({ navigation }) => {
           <View style={styles.recommendItem}><Text style={styles.recommendLabel}>基础代谢</Text><Text style={styles.recommendValue}>{baseCalories} kcal</Text></View>
         </View>
 
-        <CustomButton title="返回首页" onPress={() => { resetData(); navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] }); }} style={styles.homeButton} />
+        <CustomButton title="💪 生成我的健身计划" type="primary" onPress={() => navigation.navigate('Plan')} style={styles.planButton} />
+        <CustomButton title="返回首页" type="secondary" onPress={() => { resetData(); navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] }); }} style={styles.homeButton} />
         <Text style={styles.comingSoon}>更多功能即将推出...</Text>
       </ScrollView>
     </SafeAreaView>
@@ -71,6 +72,7 @@ const styles = StyleSheet.create({
   recommendLabel: { fontSize: fontSizes.sm, color: colors.text },
   recommendValue: { fontSize: fontSizes.md, fontWeight: '700', color: colors.primary },
   homeButton: { width: '100%', marginBottom: spacing.lg },
+  planButton: { width: '100%', marginBottom: spacing.md },
   comingSoon: { fontSize: fontSizes.sm, color: colors.textLight, textAlign: 'center' },
 });
 

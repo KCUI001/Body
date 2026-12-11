@@ -1,49 +1,34 @@
 @echo off
-setlocal enabledelayedexpansion
-
-:: ============================================
-::   Body App - Quick Launch
-::   Double-click this file to open the app
-:: ============================================
+chcp 65001 >nul
+title Body App
 
 cd /d "%~dp0"
 
-:: Check if web-build exists
-if not exist "web-build\index.html" (
-    echo [ERROR] web-build not found!
-    echo Please run setup.bat first, or run: npm run build-web
-    echo.
+REM 检查 Python
+where python >nul 2>&1
+if errorlevel 1 (
+    echo ❌ 找不到 Python！
+    echo 请先安装 Python 3.8+: https://www.python.org/downloads/
+    echo 安装时勾选 "Add Python to PATH"
     pause
     exit /b 1
 )
 
-:: Check if port 8080 is already in use
-netstat -ano | findstr ":8080.*LISTENING" >nul 2>&1
-if !errorlevel!==0 (
-    echo Port 8080 already in use, trying to free it...
-    for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8080.*LISTENING"') do (
-        taskkill /PID %%a /F >nul 2>&1
-    )
-    timeout /t 2 /nobreak >nul
+REM 检查 web-build
+if not exist "web-build\index.html" (
+    echo ❌ 找不到 web-build\index.html
+    echo 请先在项目根目录运行:
+    echo   npx expo export --platform web --output-dir web-build
+    pause
+    exit /b 1
 )
 
-:: Start HTTP server in background, redirect output to log
-start "BodyServer" /MIN cmd /c "python -m http.server 8080 > server.log 2>&1"
+REM 杀掉旧进程（可选，不强制）
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":18080.*LISTENING" 2^>nul') do (
+    taskkill /PID %%a /F >nul 2>&1
+)
 
-:: Wait for server to start
-echo Starting Body app...
-timeout /t 3 /nobreak >nul
+REM 启动
+python desktop.py
 
-:: Open browser
-start "" "http://localhost:8080"
-
-echo.
-echo ============================================
-echo   Body App is running!
-echo   Browser should open automatically.
-echo   If not, visit: http://localhost:8080
-echo ============================================
-echo.
-echo Close the server window when done.
-echo.
-timeout /t 5 /nobreak >nul
+pause

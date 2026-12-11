@@ -39,6 +39,18 @@ Thumbs.db
 # EAS
 .eas/
 
+# Electron 桌面打包（方案C）
+electron/
+scripts/fix-paths.js
+start-desktop.bat
+release/
+build-log.txt
+git-push.bat
+git-push.ps1
+draft_*/
+join-section.xml
+move_request.json
+
 # 临时文件
 *.tmp
 *.bak
