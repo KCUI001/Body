@@ -9,6 +9,7 @@
     "web": "expo start --web",
     "build:apk": "node scripts/android-preview.cjs",
     "build:web": "expo export -p web --output-dir web-build",
+    "postbuild:web": "node scripts/web-assets.cjs",
     "typecheck": "tsc --noEmit",
     "test": "node --require tsx/cjs --test tests/*.test.cjs",
     "check": "node scripts/preview-version.cjs && npm run typecheck && npm test",
