@@ -79,6 +79,51 @@ test('教练按本地日期补记加餐，取消不写，连点只写一次，�
   await expect(panel(p)).toContainText('热量已记 1136 千卡');
 });
 
+for (const allergy of ['牛奶', '']) {
+  test(
+    '教练识别全麦早餐面包，' + (allergy ? '保留忌口配料提示' : '确认后刷新仍归入晚餐'),
+    async ({ page: p }) => {
+      await tap(p, '示例 · 建档');
+      await tap(p, '同意并继续');
+      for (let step = 0; step < 4; step++) await tap(p, '跳过这一步');
+      if (allergy) await p.getByLabel('过敏和忌口').fill(allergy);
+      await tap(p, '生成我的计划');
+      await p.getByRole('tab', { name: '饮食' }).click();
+      await p.getByLabel('添加午餐').click();
+      await tap(p, '新建食物');
+      await p.getByLabel('食物名称').fill('全麦早餐面包');
+      await p.getByLabel('热量（千卡）').fill('330');
+      await p.getByLabel('蛋白质（克）').fill('12');
+      await p.getByLabel('碳水（克）').fill('57');
+      await p.getByLabel('脂肪（克）').fill('6');
+      await tap(panel(p), '记入午餐');
+      await p.getByLabel('添加晚餐').click();
+      await open(p);
+      await ask(p, '全麦早餐面包');
+      await expect(panel(p)).toContainText('全麦早餐面包（每 100 克）');
+      await expect(panel(p)).toContainText('热量 330 千卡');
+      await expect(panel(p)).not.toContainText('记入早餐');
+      if (allergy) {
+        await expect(panel(p)).toContainText('自定义食物，请核对配料');
+        await expect(panel(p)).not.toContainText('确认份量');
+        await expect(panel(p)).toContainText('查看晚餐食物库');
+        return;
+      }
+      await tap(panel(p), '记入晚餐 · 确认份量');
+      await expect(panel(p)).toContainText('全麦早餐面包');
+      await expect(p.getByLabel('实际份量（克）')).toHaveValue('100');
+      await tap(panel(p), '记入晚餐');
+      await expect(p.getByLabel('晚餐，1 项，330 千卡')).toBeVisible();
+      await p.reload();
+      await p.getByRole('tab', { name: '饮食' }).click();
+      await expect(p.getByLabel('午餐，1 项，330 千卡')).toBeVisible();
+      await expect(p.getByLabel(/^早餐，/)).toHaveCount(0);
+      await p.getByLabel('晚餐，1 项，330 千卡').click();
+      await expect(p.getByLabel('修改全麦早餐面包，100克')).toBeVisible();
+    },
+  );
+}
+
 test('跟练追问实际进度，替换连点不反转，诊断和危险信号优先', async ({ page: p }) => {
   await tap(p, '开始训练');
   await tap(p, '完成本组');
