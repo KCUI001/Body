@@ -13,7 +13,7 @@ import {
 import { useBody } from '../store/body';
 import { addDays, today } from '../utils/date';
 import { Bowl } from '../components/Bowl';
-import { between, Card, C, figures, fieldStyle, Hint, Link, row, Tap, Title } from '../ui';
+import { between, Button, Card, C, figures, fieldStyle, Hint, Link, row, Tap, Title } from '../ui';
 import type { Macros } from '../types';
 import { conflict, meals, searchFoods, summary, totals, type Order, type Meal } from './model';
 import { PortionSheet, type Selection } from './PortionSheet';
@@ -194,11 +194,18 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
   );
 }
 
+const pageSize = 16;
+
 function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
   const food = useBody((s) => s.food);
   const profile = useBody((s) => s.profile);
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState<Order>('常用');
+  const [limit, setLimit] = useState(pageSize);
+  function search(text: string) {
+    setQuery(text);
+    setLimit(pageSize);
+  }
   const [selection, setSelection] = useState<Selection>();
   const results = useMemo(() => searchFoods(food, profile, query, order), [food, profile, query, order]);
   return (
@@ -218,11 +225,11 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
           placeholder="搜索食物，如鸡蛋、米饭"
           placeholderTextColor={C.muted}
           value={query}
-          onChangeText={setQuery}
+          onChangeText={search}
           maxLength={36}
         />
         {!!query && (
-          <Tap accessibilityLabel="清空搜索" onPress={() => setQuery('')} style={s.icon}>
+          <Tap accessibilityLabel="清空搜索" onPress={() => search('')} style={s.icon}>
             <X size={18} color={C.muted} />
           </Tap>
         )}
@@ -233,7 +240,10 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
             key={kind}
             accessibilityState={{ selected: order === kind }}
             style={[s.sort, order === kind && { backgroundColor: C.pale }]}
-            onPress={() => setOrder(kind)}
+            onPress={() => {
+              setOrder(kind);
+              setLimit(pageSize);
+            }}
           >
             <Text
               style={{
@@ -257,7 +267,7 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
             {query ? '没找到这项食物。' : '这里还没有食物。'}点「新建食物」就能按包装上的营养表添加。
           </Hint>
         )}
-        {results.map((item) => {
+        {results.slice(0, limit).map((item) => {
           const note = conflict(item, profile);
           return (
             <Tap
@@ -277,6 +287,9 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
           );
         })}
       </View>
+      {results.length > limit && (
+        <Button variant="soft" label="显示更多食物" onPress={() => setLimit((n) => n + pageSize)} />
+      )}
       {selection && (
         <PortionSheet
           date={date}

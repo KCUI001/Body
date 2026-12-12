@@ -107,6 +107,21 @@ export function conflict(item: Food, profile: Preferences) {
 
 export type Order = '常用' | '热量低' | '蛋白质高' | '自定义';
 
+// writeMeal replaces the log on every edit. A new query can reuse the same counts.
+const frequencies = new WeakMap<FoodData['log'], Map<string, number>>();
+function usage(log: FoodData['log']) {
+  const cached = frequencies.get(log);
+  if (cached) return cached;
+  const used = new Map<string, number>();
+  for (const day of Object.values(log)) {
+    for (const rows of Object.values(day)) {
+      rows.forEach(({ food }) => used.set(food.id, (used.get(food.id) ?? 0) + 1));
+    }
+  }
+  frequencies.set(log, used);
+  return used;
+}
+
 export function searchFoods(data: FoodData, profile: Preferences, query: string, sort: Order) {
   const q = query.trim().toLowerCase();
   const list = sort === '自定义' ? data.custom : [...data.custom, ...library];
@@ -116,12 +131,7 @@ export function searchFoods(data: FoodData, profile: Preferences, query: string,
   });
   if (sort === '热量低') return matches.sort((a, b) => a.kcal - b.kcal);
   if (sort === '蛋白质高') return matches.sort((a, b) => b.protein - a.protein);
-  if (sort === '自定义') return matches;
-  const used = new Map<string, number>();
-  for (const day of Object.values(data.log)) {
-    for (const rows of Object.values(day)) {
-      rows.forEach(({ food }) => used.set(food.id, (used.get(food.id) ?? 0) + 1));
-    }
-  }
+  if (sort === '自定义' || matches.length < 2) return matches;
+  const used = usage(data.log);
   return matches.sort((a, b) => (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0));
 }

@@ -60,6 +60,19 @@ test('food • search, frequency and sorting use a consistent per-100 g basis', 
   }
 });
 
+test('food • usage order follows edits and deletions, independent of search and old snapshots', () => {
+  const old = writeMeal(emptyFood, today, '早餐', [egg, egg]);
+  const first = (data) => searchFoods(data, regular, '', '常用')[0];
+  assert.equal(first(old), egg.food);
+  assert.equal(searchFoods(old, regular, '米饭', '常用')[0], rice.food);
+  const edited = writeMeal(old, today, '早餐', [rice, rice]);
+  assert.equal(first(edited), rice.food);
+  assert.equal(first(old), egg.food);
+  const added = writeMeal(edited, yesterday, '晚餐', [egg]);
+  assert.equal(first(added), rice.food);
+  assert.equal(first(writeMeal(added, today, '早餐', [])), egg.food);
+});
+
 test('food • avoid known allergens in suggestions, warn in explicit searches', () => {
   const profile = { diet: 'vegetarian', allergies: ['花生', '坚果', '大豆'] };
   const result = searchFoods(demoFood(today), profile, '', '常用');
