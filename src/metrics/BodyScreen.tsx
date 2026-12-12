@@ -6,6 +6,8 @@ import { useBody } from '../store/body';
 import type { Area } from '../types';
 import { between, Button, C, Card, fieldStyle, figures, Hint, Link, row, Tap, Title } from '../ui';
 import { addDays, today } from '../utils/date';
+import { goals, targetsFor } from '../utils/calculations';
+import { warnings } from '../utils/safety';
 import {
   areas,
   checkEntry,
@@ -16,6 +18,7 @@ import {
   latestWeight,
   Metric,
   Phase,
+  repeatedWeight,
   series,
   Severity,
   units,
@@ -241,8 +244,13 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
           </View>
         </>
       )}
+      {risk && (
+        <Text accessibilityRole="alert" style={{ color: C.red, lineHeight: 23, fontSize: 15 }}>
+          {warnings[risk]} 更改部位记录不会解除安全暂停。
+        </Text>
+      )}
       {recovered ? (
-        <Hint>请确认可恢复训练。保存将解除该部位限制。</Hint>
+        <Hint>仅在专业人员确认该部位已恢复后解除限制。其他部位的记录不变。</Hint>
       ) : level === '重度' ? (
         <Hint style={{ color: C.red }}>请先停止运动，尽快就医评估。保存后会暂停计划。</Hint>
       ) : (
@@ -295,6 +303,48 @@ function Recovery() {
   );
 }
 
+function WeightReview({ earlier, latest, weight }: { earlier: string; latest: string; weight: number }) {
+  const { profile, blocked, paused } = useBody();
+  const [open, setOpen] = useState(false);
+  if (blocked || paused) return null;
+  const workout = targetsFor(profile, false);
+  const rest = targetsFor(profile, true);
+  if (!workout || !rest) return null;
+  return (
+    <View style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 8, gap: 6 }}>
+      <Tap
+        accessibilityLabel="核对热量目标"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={[between, { minHeight: 44, flexWrap: 'wrap', gap: 6 }]}
+      >
+        <Text style={s.label}>最近两次体重均为 {weight} kg</Text>
+        <View style={[row, { gap: 2 }]}>
+          <Text style={[s.tabText, s.highlight]}>{open ? '收起' : '核对热量目标'}</Text>
+          <ChevronRight
+            size={16}
+            color={C.blue}
+            style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}
+          />
+        </View>
+      </Tap>
+      {open && (
+        <>
+          <Hint>
+            {earlier} 和 {latest} 的读数相同，未据此调整目标。
+          </Hint>
+          <Text style={[s.measurement, { lineHeight: 24 }]}>
+            训练日 {workout.kcal} 千卡　休息日 {rest.kcal} 千卡
+          </Text>
+          <Hint>
+            按当前档案估算（{goals[profile.goal]}，每周训练 {profile.days} 天）。可在「我的」核对计算依据。
+          </Hint>
+        </>
+      )}
+    </View>
+  );
+}
+
 export default function BodyScreen({ onEditProfile }: { onEditProfile: () => void }) {
   const { metrics, profile } = useBody();
   const [metric, setMetric] = useState<Metric>('weight');
@@ -307,6 +357,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
   const measured = points.filter((p) => p.value !== undefined);
   const selected = points.find((p) => p.date === day) ?? measured[measured.length - 1];
   const records = Object.keys(metrics.entries).sort().reverse();
+  const pair = metric === 'weight' && repeatedWeight(metrics.entries, records, now);
   const needsHeight = metric === 'bmi' && !profile.height;
   const saved = (date: string, key: Metric) => {
     setMetric(key);
@@ -371,7 +422,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
             ))}
           </View>
         </View>
-        {measured.length ? (
+        {measured.length >= 2 ? (
           <>
             <Trend
               points={points}
@@ -390,11 +441,14 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
               )}
             </View>
           </>
+        ) : measured.length === 1 ? (
+          <Hint>这段时间只记了 1 次{labels[metric]}，再记一次就能看趋势。</Hint>
         ) : needsHeight ? (
           <Button label="去档案填写身高" onPress={onEditProfile} variant="soft" />
         ) : null}
         {day && day < points[0].date && <Hint>{day} 已保存，见下方记录。</Hint>}
         {metric === 'bmi' && <Hint>BMI = 当天体重（kg）÷ 当前身高（m）²</Hint>}
+        {pair && <WeightReview key={pair.latest + pair.earlier + pair.weight} {...pair} />}
       </Card>
       <Recovery />
       {!!records.length && (

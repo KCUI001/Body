@@ -27,6 +27,19 @@ export function latestWeight(metrics: MetricsData): number | undefined {
   return last ? metrics.entries[last].weight : undefined;
 }
 
+// A missing day (or a waist-only entry) is not a weight measurement.
+export function repeatedWeight(entries: MetricsData['entries'], newestFirst: string[], today: string) {
+  let latest: string | undefined;
+  for (const date of newestFirst) {
+    const weight = entries[date]?.weight;
+    if (weight == null || !validDay(date, today)) continue;
+    if (latest) {
+      return weight === entries[latest].weight ? { earlier: date, latest, weight } : undefined;
+    }
+    latest = date;
+  }
+}
+
 export function validDay(day: string, now: string): boolean {
   if (!/^\d{4}-\d\d-\d\d$/.test(day) || day > now || day < '1900-01-01') return false;
   const stamp = new Date(day + 'T00:00:00Z');
