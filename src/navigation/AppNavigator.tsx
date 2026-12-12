@@ -25,6 +25,8 @@ import {
   Utensils,
   X,
 } from 'lucide-react-native';
+import { MotionProvider, Motion, type PressOrigin } from '../components/Motion';
+import { OriginPage } from '../components/OriginPage';
 import { Brand } from '../components/Brand';
 import Coach, { StopNotice } from '../components/Coach';
 import { useBody } from '../store/body';
@@ -93,7 +95,7 @@ function Nav({
             }
           >
             <Icon color={color} size={22} strokeWidth={on ? 2.4 : 1.9} />
-            <Text style={{ fontSize: side ? 16 : 12, fontWeight: on ? '700' : '500', color }}>{name}</Text>
+            <Text style={{ fontSize: side ? 16 : 14, fontWeight: on ? '700' : '500', color }}>{name}</Text>
           </Tap>
         );
       })}
@@ -111,7 +113,7 @@ function Nav({
               <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: C.ink }}>
                 {demo ? '示例体验' : paused ? '已暂停' : profile.name || '我的档案'}
               </Text>
-              <Text style={{ fontSize: 13, color: C.blue }}>
+              <Text style={{ fontSize: 15, color: C.blue }}>
                 {demo ? (draft ? '继续填写' : '建立档案') : '档案设置'}
               </Text>
             </View>
@@ -142,8 +144,13 @@ function Avatar() {
   );
 }
 
-function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
-  const { width, height } = useWindowDimensions();
+function Main({
+  route,
+  navigation,
+  origin,
+}: NativeStackScreenProps<Routes, 'Main'> & { origin: React.MutableRefObject<PressOrigin> }) {
+  const { active } = React.useContext(Motion);
+  const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
   const { profile, training, blocked, demo, draft, paused, unsaved, retry } = useBody();
   const [tab, setTab] = useState<Tab>('今日');
@@ -154,7 +161,11 @@ function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
   const [notice, notify] = useState(route.params?.notice || '');
   const pane = useRef<ScrollView>(null);
   const top = () => pane.current?.scrollTo({ y: 0, animated: false });
-  const setup = () => navigation.navigate('Setup');
+  const setup = () => {
+    if (!navigation.isFocused()) return;
+    origin.current = active.current;
+    navigation.navigate('Setup');
+  };
   const now = useRef(today());
   useEffect(() => {
     function sync() {
@@ -256,7 +267,7 @@ function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
                   {home && (
                     <View style={[row, { gap: 7 }]}>
                       <CalendarDays size={15} color={C.muted} />
-                      <Text style={{ fontSize: 14, color: C.muted }}>{dateLabel(date)}</Text>
+                      <Text style={{ fontSize: 15, color: C.muted }}>{dateLabel(date)}</Text>
                       {date !== today() && <Link label="今天" onPress={() => setDate(today())} />}
                     </View>
                   )}
@@ -265,7 +276,7 @@ function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
               <View style={[row, { gap: compact ? 8 : 16 }]}>
                 {demo && (
                   <Tap style={[row, { gap: 4, minHeight: 40 }]} onPress={setup}>
-                    <Text style={{ color: compact ? C.blue : C.muted, fontSize: compact ? 13 : 14 }}>
+                    <Text style={{ color: compact ? C.blue : C.muted, fontSize: 15 }}>
                       {draft
                         ? '继续填写'
                         : compact
@@ -284,8 +295,8 @@ function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
                     onPress={() => ask(true)}
                   >
                     <Sparkles size={18} color={C.blue} strokeWidth={2.2} />
-                    {width > 370 && (
-                      <Text style={{ color: C.blue, fontSize: 14, fontWeight: '600' }}>问教练</Text>
+                    {width / fontScale >= 390 && (
+                      <Text style={{ color: C.blue, fontSize: 15, fontWeight: '600' }}>问教练</Text>
                     )}
                   </Tap>
                 )}
@@ -358,8 +369,8 @@ function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
                 />
               )}
               {!paused && tab !== '我的' && !unavailable && (
-                <Text style={{ color: C.muted, textAlign: 'center', fontSize: 12, marginTop: 4 }}>
-                  {demo ? '示例数据，操作仅在本次体验中保留　' : ''}非医疗建议
+                <Text style={{ color: C.muted, textAlign: 'center', fontSize: 15, marginTop: 4 }}>
+                  {demo ? '示例记录仅本次有效 · ' : ''}非医疗建议
                 </Text>
               )}
             </View>
@@ -381,6 +392,7 @@ function Main({ route, navigation }: NativeStackScreenProps<Routes, 'Main'>) {
   );
 }
 export default function AppNavigator() {
+  const origin = useRef<PressOrigin>(null);
   const { ready, failed, hydrate, legacy, draft, demo } = useBody();
   useEffect(() => {
     hydrate();
@@ -398,31 +410,45 @@ export default function AppNavigator() {
     );
   if (!ready) return <ActivityIndicator style={{ flex: 1 }} color={C.blue} />;
   return (
-    <NavigationContainer theme={{ ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg } }}>
-      <Stack.Navigator initialRouteName="Main" screenOptions={{ headerShown: false, animation: 'none' }}>
-        <Stack.Screen
-          name="Main"
-          component={Main}
-          initialParams={{
-            notice: legacy
-              ? '找到旧版档案，点「继续填写」可核对并沿用。'
-              : draft && demo
-                ? '上次填写的档案已保存，可以继续填写。'
-                : '',
-          }}
-        />
-        <Stack.Screen name="Setup">
-          {({ navigation }) => (
-            <SetupScreen
-              close={() => navigation.goBack()}
-              finish={(notice) =>
-                navigation.reset({ index: 0, routes: [{ name: 'Main', params: { notice } }] })
-              }
-            />
-          )}
-        </Stack.Screen>
-      </Stack.Navigator>
-    </NavigationContainer>
+    <MotionProvider>
+      <NavigationContainer theme={{ ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg } }}>
+        <Stack.Navigator initialRouteName="Main" screenOptions={{ headerShown: false, animation: 'none' }}>
+          <Stack.Screen
+            name="Main"
+            initialParams={{
+              notice: legacy
+                ? '找到旧版档案，点「继续填写」可核对并沿用。'
+                : draft && demo
+                  ? '上次填写的档案已保存，可以继续填写。'
+                  : '',
+            }}
+          >
+            {(props) => <Main {...props} origin={origin} />}
+          </Stack.Screen>
+          <Stack.Screen
+            name="Setup"
+            options={{
+              presentation: 'transparentModal',
+              gestureEnabled: false,
+              contentStyle: { backgroundColor: 'transparent' },
+            }}
+          >
+            {({ navigation }) => (
+              <OriginPage source={origin.current} onClosed={() => navigation.goBack()}>
+                {(close) => (
+                  <SetupScreen
+                    close={close}
+                    finish={(notice) =>
+                      navigation.reset({ index: 0, routes: [{ name: 'Main', params: { notice } }] })
+                    }
+                  />
+                )}
+              </OriginPage>
+            )}
+          </Stack.Screen>
+        </Stack.Navigator>
+      </NavigationContainer>
+    </MotionProvider>
   );
 }
 const s = StyleSheet.create({
