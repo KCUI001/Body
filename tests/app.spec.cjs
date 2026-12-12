@@ -155,18 +155,22 @@ test('旧版档案回填，未成年人不生成饮食和训练目标', async ({
   await tab(p, '我的');
   await expect(p.getByText(/每周 5 天/)).toBeVisible();
 });
-test('三种宽度下的首页和主图', async ({ page: p }) => {
-  for (const width of [320, 768, 1440]) {
-    await p.setViewportSize({ width, height: 844 });
-    const image = p.locator('img[src*="run."]');
-    await expect
-      .poll(() =>
-        image.evaluate(
-          (el) => el.complete && el.naturalWidth > 0 && el.parentElement.clientWidth <= innerWidth,
-        ),
-      )
-      .toBe(true);
+test('训练与休息首页无大图，首屏可见主行动和饮食余量', async ({ page: p }) => {
+  const hero = p.locator('img[src*="run."], img[src*="rest."]');
+  for (const width of [320, 390, 768, 1440]) {
+    await p.setViewportSize({ width, height: width === 320 ? 568 : 844 });
     await expect(p.getByText('今日营养', { exact: true })).toBeInViewport();
     await expect(p.getByText('开始训练', { exact: true })).toBeInViewport();
+    await expect(p.getByText('还可摄入 924 千卡', { exact: true })).toBeInViewport();
+    await expect(hero).toHaveCount(0);
+    await p
+      .getByLabel(/日.*休息$/)
+      .first()
+      .click();
+    await expect(p.getByText('休息日', { exact: true })).toBeInViewport();
+    await expect(p.getByText('查看周计划', { exact: true })).toBeInViewport();
+    await expect(p.getByText('还可摄入 1,960 千卡', { exact: true })).toBeInViewport();
+    await expect(hero).toHaveCount(0);
+    await press(p, '回到今天');
   }
 });
