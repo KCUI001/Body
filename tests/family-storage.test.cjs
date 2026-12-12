@@ -242,6 +242,11 @@ test('旧版先核对，v2 与原有 v3 保持修改草稿、首人名称和原�
   assert.equal(await s().beginMember(), true);
   assert.equal(await s().cancelMember(), true);
   assert.deepEqual(s().draft, draft);
+  const previous = map.get(first);
+  const second = await add(s, '家人');
+  // An old v3 profile acquires order 1 on its first ordinary edit.
+  assert.equal(JSON.parse(map.get(headFor(second))).member.order, 2);
+  assert.equal(map.get(first), previous);
 });
 
 test('目标分片损坏时不切换、不误删，当前数据损坏时禁止全局删除', async () => {

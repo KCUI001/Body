@@ -51,11 +51,12 @@ function membersOf(rows: Header[]) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-// Non-secure browser origins may lack Web Locks. IndexedDB serializes
-// readwrite transactions on the same object store across tabs. The store
-// stays empty: the actual AsyncStorage web reads and writes settle in the
-// request callback's microtasks, before this transaction auto-commits.
-function browserPublication<T>(task: () => Promise<T>): Promise<T> {
+// Web Locks serialize callbacks but one renderer can still see stale
+// localStorage after the previous callback has returned. Pin a token when
+// opening the family. Before changing its order, compare and replace the
+// token in one transaction, waiting for commit before touching manifests.
+// This store holds only a random nonce, never a member ID or snapshot.
+function browserVersion(expected?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('body-publication-lock', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('mutex');
@@ -63,9 +64,22 @@ function browserPublication<T>(task: () => Promise<T>): Promise<T> {
     request.onsuccess = () => {
       const db = request.result;
       try {
-        const tx = db.transaction('mutex', 'readwrite');
-        tx.onabort = () => reject(tx.error);
-        tx.objectStore('mutex').get(0).onsuccess = () => resolve(task());
+        const tx = db.transaction('mutex', expected === undefined ? 'readonly' : 'readwrite');
+        const store = tx.objectStore('mutex');
+        const read = store.get(0);
+        let version: string;
+        tx.oncomplete = () => resolve(version);
+        tx.onabort = () => reject(tx.error ?? Error('Body family changed in another session'));
+        read.onsuccess = () => {
+          version = read.result ?? '';
+          if (expected === undefined) return;
+          if (version !== expected) {
+            tx.abort();
+            return;
+          }
+          version = crypto.getRandomValues(new Uint32Array(4)).join('-');
+          store.put(version, 0);
+        };
       } catch (error) {
         reject(error);
       } finally {
@@ -78,11 +92,10 @@ function browserPublication<T>(task: () => Promise<T>): Promise<T> {
 // Serialize member transitions across supported tabs. Normal writes use the
 // per-session queue and recheck every manifest just before publication.
 let localLock = Promise.resolve();
-export function exclusive<T>(task: () => Promise<T>, publishing = false): Promise<T> {
+export function exclusive<T>(task: () => Promise<T>): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
     return navigator.locks.request('body-local', task);
   }
-  if (publishing && typeof document !== 'undefined') return browserPublication(task);
   // Native and single-runtime clients can share more than one store.
   const result = localLock.then(task);
   localLock = result.then(
@@ -96,6 +109,18 @@ export function createFamilyStore(storage: Storage) {
   let rows: Header[] = [];
   let old: string | null = null;
   let legacy: string | null = null;
+
+  let version: string | undefined;
+
+  async function reserveChange() {
+    await check();
+    if (typeof document === 'undefined') return;
+    if (version === undefined) throw Error('Cannot verify family version');
+    // Keep our committed token even if the subsequent local write fails,
+    // so the same writer can retry without letting stale tabs join in.
+    version = await browserVersion(version);
+    await check();
+  }
 
   async function check() {
     const actual = await index(storage);
@@ -126,11 +151,16 @@ export function createFamilyStore(storage: Storage) {
     });
   }
 
-  const next = () => (rows[0]?.order ?? 0) + 1;
+  // An untagged v3 head uses order 1 on its next ordinary save. Reserve
+  // that number even if another tab is still reading the untagged version.
+  const next = () => (rows[0]?.order || 1) + 1;
   let current = slot(firstId, 1);
   let pending: string | null = null;
 
   async function open() {
+    // If the coordinator store is unavailable we can still open the current
+    // profile, but cannot safely publish a different member order.
+    if (typeof document !== 'undefined') version = await browserVersion().catch(() => undefined);
     rows = await index(storage);
     if (
       rows.some((r, i) => i > 0 && (r.name === null || rows[i - 1].order === r.order)) ||
@@ -162,10 +192,12 @@ export function createFamilyStore(storage: Storage) {
   }
 
   function save(snapshot: Snapshot) {
-    // Until this ID has a manifest, two tabs can both claim the next order
-    // under different keys. Re-read the index *inside* the transition lock
-    // and hold it through the first publication, including retries.
-    if (pending && rows[0]?.id !== pending) return exclusive(() => write(snapshot), true);
+    if (pending && rows[0]?.id !== pending) {
+      return exclusive(async () => {
+        await reserveChange();
+        await write(snapshot);
+      });
+    }
     return write(snapshot);
   }
 
@@ -185,6 +217,7 @@ export function createFamilyStore(storage: Storage) {
     const target = slot(id, next());
     const saved = await target.read();
     if (!saved?.data) throw Error('Missing member');
+    await reserveChange();
     const { data, draft, paused } = saved;
     await target.save({ data, draft, paused });
     current = target;
@@ -201,6 +234,7 @@ export function createFamilyStore(storage: Storage) {
     if (other && !saved?.data) throw Error('Missing previous member');
     await check();
     if (!pending || rows[0]?.id === pending) {
+      await reserveChange();
       // Remove older fallbacks before their replacement can disappear.
       if (id === firstId && rows.length) {
         const keys = (await storage.getAllKeys()).filter((k) => k === oldKey || k === legacyKey);
