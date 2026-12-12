@@ -154,7 +154,7 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
             {date.slice(0, 4) !== now.slice(0, 4) && date.slice(0, 4) + '年'}
             {Number(date.slice(5, 7))}月{Number(date.slice(8))}日
           </Text>
-          {date !== now && <Link label="回到今天" onPress={() => onDate(now)} />}
+          {date !== now && <Link label="回到今天" onPress={() => onDate(today())} />}
         </View>
         <Tap
           style={s.icon}

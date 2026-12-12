@@ -33,6 +33,53 @@ for (const [timezoneId, offset] of [
   });
 }
 
+test.describe('饮食页的本地日期', () => {
+  test.use({ timezoneId: 'Asia/Taipei' });
+
+  test('F2/F4 • 预览明天至午夜，离线记餐后重开只在新的一天看到这顿饭', async ({ page, context }) => {
+    await page.clock.install({ time: new Date('2026-12-14T23:58:00+08:00') });
+    await page.goto('/');
+    await press(page, '示例 · 建档');
+    await press(page, '同意并继续');
+    for (let step = 0; step < 5; step++) await press(page, '跳过这一步');
+    await page.clock.pauseAt(new Date('2026-12-14T23:59:52+08:00'));
+    await page.getByLabel(/12月15日.*休息/).click();
+    await page.getByLabel('查看午餐').click();
+    await expect(page.getByText('回到今天')).toBeVisible();
+    await expect(page.getByLabel('添加晚餐')).toHaveCount(0);
+    await context.setOffline(true);
+    await page.clock.runFor(8100);
+    await expect(page.getByText(/^今天\s+12月15日$/)).toBeVisible();
+    await expect(page.getByText('回到今天')).toHaveCount(0);
+    await expect(page.getByText('可先看安排，当天再记录。')).toHaveCount(0);
+    await page.clock.resume();
+    await page.getByLabel('添加晚餐').click();
+    await expect(page.getByText(/补记/)).toHaveCount(0);
+    await press(page, '白米饭');
+    await press(page, '记入晚餐');
+    await expect(page.getByText('已记录 195 千卡')).toBeVisible();
+    await context.setOffline(false);
+    await page.reload();
+    await tab(page, '饮食');
+    await expect(page.getByText(/^今天\s+12月15日$/)).toBeVisible();
+    await expect(page.getByText('已记录 195 千卡')).toBeVisible();
+    await page.getByLabel('前一天').click();
+    await expect(page.getByText('12月14日', { exact: true })).toBeVisible();
+    await expect(page.getByText('已记录 0 千卡')).toBeVisible();
+  });
+
+  test('F4 • 系统时钟跳变后立即点回到今天，使用点击时的本地日历', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-14T12:00:00+08:00') });
+    await page.goto('/');
+    await tab(page, '饮食');
+    await page.getByLabel('前一天').click();
+    await page.clock.pauseAt(new Date('2026-12-14T12:01:00+08:00'));
+    await page.clock.setSystemTime(new Date('2026-12-15T12:00:00+08:00'));
+    await press(page, '回到今天');
+    await expect(page.getByText(/^今天\s+12月15日$/)).toBeVisible();
+  });
+});
+
 test('F2-4/F6-4 • 关闭普通提醒不隐藏危险提示，身体和我的仍能查看', async ({ page }) => {
   await page.goto('/');
   await press(page, '先热身，疼痛时停下。');

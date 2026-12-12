@@ -166,7 +166,10 @@ function Main({
   const [tab, setTab] = useState<Tab>('今日');
   const [mode, setMode] = useState<Mode>('week');
   const [meal, setMeal] = useState<Meal>();
-  const [date, setDate] = useState(today);
+  // The selected preview can already be tomorrow. Midnight still needs to
+  // render the new day so that preview-only controls become available.
+  const [currentDay, setCurrentDay] = useState(today);
+  const [date, setDate] = useState(currentDay);
   const [coach, ask] = useState(false);
   const [notice, notify] = useState(route.params?.notice || '');
   const pane = useRef<ScrollView>(null);
@@ -189,16 +192,15 @@ function Main({
     origin.current = active.current;
     navigation.navigate('Setup');
   };
-  const now = useRef(today());
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function sync() {
       clearTimeout(timer);
       const time = new Date();
       const d = today(time);
-      if (d !== now.current) {
-        const wasTraining = mode === 'session' && date === now.current;
-        now.current = d;
+      if (d !== currentDay) {
+        const wasTraining = mode === 'session' && date === currentDay;
+        setCurrentDay(d);
         if (wasTraining) {
           setTab('今日');
           pane.current?.scrollTo({ y: 0, animated: false });
@@ -219,7 +221,7 @@ function Main({
       clearTimeout(timer);
       sub.remove();
     };
-  }, [date, mode, blocked, paused]);
+  }, [currentDay, date, mode, blocked, paused]);
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => notify(''), 6000);
