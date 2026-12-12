@@ -1,0 +1,335 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createBodyStore, defaultProfile, draftFor, personalData } = require('../src/store/body');
+const { createLocalStore, legacyKey, oldKey, headFor } = require('../src/store/local');
+
+const first = '@body:local:v3';
+const profile = (name) => ({ ...defaultProfile(), name, age: 30, weight: 60 });
+function device() {
+  const map = new Map();
+  const storage = {
+    getItem: async (key) => map.get(key) ?? null,
+    getAllKeys: async () => [...map.keys()],
+    multiGet: async (keys) => keys.map((k) => [k, map.get(k) ?? null]),
+    setItem: async (k, v) => {
+      map.set(k, v);
+    },
+    multiSet: async (pairs) => {
+      for (const [k, v] of pairs) await storage.setItem(k, v);
+    },
+    multiRemove: async (keys) => {
+      for (const k of keys) map.delete(k);
+    },
+  };
+  async function open() {
+    const get = createBodyStore(storage).getState;
+    await get().hydrate();
+    return get;
+  }
+  return { map, storage, open };
+}
+async function add(get, name) {
+  if (!get().demo) assert.equal(await get().beginMember(), true);
+  const p = profile(name);
+  get().patch({ draft: draftFor(p) });
+  get().activate(p);
+  await get().retry();
+  assert.equal(get().unsaved, false);
+  return get().activeId;
+}
+
+test('同意前不写示例或新增档案，重开新增草稿后取消还原原人的改档草稿', async () => {
+  const { map, open } = device();
+  const s = await open();
+  s().patch({ hidden: ['sample'] });
+  assert.equal(map.size, 0);
+  const id = await add(s, '甲');
+  const edit = draftFor(profile('还在改'), 3);
+  s().patch({ draft: edit, paused: true });
+  await s().retry();
+  const before = new Map(map);
+  assert.equal(await s().beginMember(), true);
+  assert.equal(s().sessionKey, 1);
+  assert.equal(s().activeId, null);
+  assert.equal(s().profile.name, '');
+  assert.equal(s().draft, null);
+  assert.deepEqual(s().metrics.entries, {});
+  assert.deepEqual(s().food.log, {});
+  assert.equal(s().paused, false);
+  assert.equal(await s().cancelMember(), true);
+  assert.deepEqual(map, before);
+  assert.equal(s().sessionKey, 2);
+  assert.equal(s().activeId, id);
+  await s().beginMember();
+  const next = draftFor(profile('乙'), 2);
+  s().patch({ draft: next });
+  await s().retry();
+  const t = await open();
+  assert.ok(t().demo && t().adding);
+  assert.deepEqual(t().members, [{ id, name: '甲' }]);
+  assert.deepEqual(t().draft, next);
+  assert.equal(await t().erase(), false);
+  assert.equal(await t().cancelMember(), true);
+  assert.equal(t().activeId, id);
+  assert.equal(t().paused, true);
+  assert.deepEqual(t().draft, edit);
+  assert.deepEqual(map, before);
+});
+
+test('同名、空名、改名、分月记录、风险与暂停隔离，删除默认和最后成员后不会复活', async () => {
+  const { map, open } = device();
+  map.set('unrelated', 'ok');
+  let s = await open();
+  const a = await add(s, '__proto__');
+  const habits = { '2026-02-01': { 饮水: true }, '2026-03-01': { 睡眠: true } };
+  s().patch({ habits, paused: true, risk: 'injury', hidden: ['x'] });
+  const oldScreen = s();
+  const b = await add(s, '__proto__');
+  assert.notEqual(a, b);
+  assert.equal(s().members.length, 2);
+  assert.equal(
+    [...map.keys()].some((k) => k.includes('__proto__')),
+    false,
+  );
+  oldScreen.patch({ risk: 'urgent' });
+  oldScreen.activate(profile('串档'));
+  assert.equal(await oldScreen.erase(), false);
+  assert.equal(s().blocked, false);
+  assert.deepEqual(personalData(s()).habits, {});
+  assert.deepEqual(s().hidden, []);
+  const key = s().sessionKey;
+  s().activate(profile(''));
+  assert.equal(s().sessionKey, key);
+  assert.equal(await s().switchMember(a), true);
+  assert.equal(s().sessionKey, key + 1);
+  assert.ok(s().blocked && s().paused);
+  assert.deepEqual(s().habits, habits);
+  s = await open();
+  assert.equal(s().activeId, a);
+  assert.deepEqual(s().members, [
+    { id: a, name: '__proto__' },
+    { id: b, name: '' },
+  ]);
+  assert.equal(await s().erase(), true);
+  assert.equal(s().activeId, b);
+  assert.equal(s().blocked, false);
+  assert.equal(s().paused, false);
+  assert.equal(
+    [...map.keys()].some((k) => k.startsWith(first)),
+    false,
+  );
+  s = await open();
+  assert.deepEqual(s().members, [{ id: b, name: '' }]);
+  const c = await add(s, '新成员');
+  assert.notEqual(c, a);
+  assert.equal(await s().erase(), true);
+  assert.equal(s().activeId, b);
+  assert.equal(await s().erase(), true);
+  assert.ok(s().demo && !s().adding);
+  assert.deepEqual(s().members, []);
+  assert.deepEqual([...map], [['unrelated', 'ok']]);
+  assert.equal((await open())().activeId, null);
+});
+
+test('首次完成写入失败保留草稿，拒绝带错切换，重试保留 ID 和名称', async () => {
+  const { storage, open, map } = device();
+  const s = await open();
+  const p = profile('首人');
+  s().patch({ draft: draftFor(p) });
+  const put = storage.setItem;
+  storage.setItem = async (k, v) => {
+    if (k === first && !JSON.parse(v).draft) throw Error('quota');
+    await put(k, v);
+  };
+  s().activate(p);
+  const id = s().activeId;
+  assert.equal(await s().beginMember(), false);
+  assert.equal(s().unsaved, true);
+  assert.equal(JSON.parse(map.get(first)).draft.profile.name, p.name);
+  assert.equal(await s().erase(), false);
+  storage.setItem = put;
+  await s().retry();
+  assert.equal(s().unsaved, false);
+  const t = await open();
+  assert.deepEqual(t().members, [{ id, name: p.name }]);
+  assert.equal(t().draft, null);
+});
+
+test('在途写入先完成，连点和旧回调无效，切换或删除写入失败留在原成员', async () => {
+  const { storage, open, map } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  const b = await add(s, '乙');
+  let resume;
+  const gate = new Promise((resolve) => {
+    resume = resolve;
+  });
+  const put = storage.setItem;
+  storage.setItem = async (k, v) => {
+    if (k === first) throw Error('quota');
+    await gate;
+    await put(k, v);
+  };
+  s().patch({ hidden: ['保存中'] });
+  const change = s().switchMember(a);
+  assert.equal(s().switching, true);
+  assert.equal(await s().erase(), false);
+  s().patch({ hidden: ['丢弃'] });
+  resume();
+  assert.equal(await change, false);
+  assert.deepEqual(JSON.parse(map.get(headFor(b))).data.hidden, ['保存中']);
+  assert.equal(s().activeId, b);
+  assert.equal((await open())().activeId, b);
+  storage.setItem = put;
+  const remove = storage.multiRemove;
+  storage.multiRemove = async () => {
+    throw Error('busy');
+  };
+  assert.equal(await s().erase(), false);
+  assert.equal(s().activeId, b);
+  storage.multiRemove = remove;
+  assert.equal(await s().erase(), true);
+  assert.equal(s().activeId, a);
+});
+
+test('跨页换人、删除后旧写者无法改写、新增、删除或重试复活', async () => {
+  const { map, open } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  const t = await open();
+  await add(s, '乙');
+  const snapshot = new Map(map);
+  assert.equal(await t().erase(), false);
+  assert.equal(await t().beginMember(), false);
+  t().patch({ hidden: ['旧页'] });
+  await t().retry();
+  assert.ok(t().unsaved);
+  assert.deepEqual(map, snapshot);
+  const beforeDelete = await open();
+  assert.equal(await s().erase(), true);
+  const after = new Map(map);
+  beforeDelete().patch({ paused: true });
+  await beforeDelete().retry();
+  await beforeDelete().retry();
+  assert.equal(beforeDelete().unsaved, true);
+  assert.deepEqual(map, after);
+  assert.equal((await open())().activeId, a);
+});
+
+test('旧版先核对，v2 与原有 v3 保持修改草稿、首人名称和原键', async () => {
+  const { map, storage, open } = device();
+  map.set(legacyKey, JSON.stringify({ age: '26', height: '170' }));
+  let s = await open();
+  assert.equal(s().legacy, true);
+  assert.equal(s().draft.numbers.age, '26');
+  s().patch({ hidden: ['示例'] });
+  assert.deepEqual([...map.keys()], [legacyKey]);
+  const id = await add(s, '旧版');
+  assert.ok(map.has(first) && !map.has(legacyKey));
+  const draft = draftFor(profile('修改'), 3);
+  const snapshot = { data: personalData(s()), paused: true, draft };
+  map.clear();
+  map.set(oldKey, JSON.stringify({ version: 2, ...snapshot }));
+  s = await open();
+  assert.deepEqual(s().members, [{ id, name: '旧版' }]);
+  assert.ok(map.has(first) && !map.has(oldKey));
+  assert.deepEqual(s().draft, draft);
+  map.clear();
+  await createLocalStore(storage).save(snapshot);
+  s = await open();
+  assert.equal(s().activeId, id);
+  assert.equal(s().paused, true);
+  assert.equal(await s().beginMember(), true);
+  assert.equal(await s().cancelMember(), true);
+  assert.deepEqual(s().draft, draft);
+});
+
+test('目标分片损坏时不切换、不误删，当前数据损坏时禁止全局删除', async () => {
+  const { map, open } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  const b = await add(s, '乙');
+  map.delete(Object.values(JSON.parse(map.get(first)).parts).flat()[0]);
+  const before = new Map(map);
+  assert.equal(await s().switchMember(a), false);
+  assert.equal(await s().erase(), false);
+  assert.deepEqual(map, before);
+  map.set(headFor(b), '{');
+  const broken = await open();
+  assert.equal(broken().failed, true);
+  assert.equal(await broken().erase(), false);
+  assert.equal(map.has(first), true);
+});
+
+test('新增草稿保存失败禁止误退，重试后能续填完成，用独立 ID 导出个人数据', async () => {
+  const { storage, open, map } = device();
+  const s = await open();
+  const a = await add(s, '原成员');
+  const before = map.get(first);
+  await s().beginMember();
+  const write = storage.setItem;
+  storage.setItem = async () => {
+    throw Error('quota');
+  };
+  const p = profile('新增');
+  s().patch({ draft: draftFor(p, 4) });
+  assert.equal(await s().cancelMember(), false);
+  assert.ok(s().unsaved && s().adding);
+  assert.equal((await open())().activeId, a);
+  storage.setItem = write;
+  await s().retry();
+  const t = await open();
+  assert.ok(t().adding);
+  assert.equal(t().draft.step, 4);
+  t().activate(t().draft.profile);
+  const b = t().activeId;
+  assert.ok(!t().adding && !t().demo && b !== a);
+  assert.equal(t().sessionKey, 0);
+  await t().retry();
+  assert.equal(map.get(first), before);
+  const u = await open();
+  assert.equal(u().activeId, b);
+  assert.equal(JSON.stringify(personalData(u())).includes('原成员'), false);
+  assert.deepEqual(u().members, [
+    { id: a, name: '原成员' },
+    { id: b, name: '新增' },
+  ]);
+});
+
+test('删除批次中断只补删本人的剩余键，旧回调不能复活', async () => {
+  const { storage, open, map } = device();
+  const s = await open();
+  const a = await add(s, '保留');
+  const before = new Map(map);
+  const b = await add(s, '删除');
+  const stale = s();
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    assert.ok(keys.every((k) => k.startsWith(headFor(b))));
+    storage.multiRemove = remove;
+    await remove([keys[0]]);
+    throw Error('partial');
+  };
+  assert.equal(await s().erase(), true);
+  assert.equal(s().activeId, a);
+  stale.patch({ paused: true });
+  await stale.retry();
+  assert.deepEqual(map, before);
+});
+
+test('分片写入期间另一页删除，提交前反查阻止复活', async () => {
+  const { storage, open, map } = device();
+  const s = await open();
+  await add(s, '旧页');
+  const t = await open();
+  const write = storage.multiSet;
+  storage.multiSet = async (pairs) => {
+    await write(pairs);
+    assert.equal(await t().erase(), true);
+  };
+  s().patch({ habits: { '2026-11-01': { 饮水: true } } });
+  await s().retry();
+  assert.equal(s().unsaved, true);
+  await s().retry();
+  assert.equal(map.size, 0);
+});
