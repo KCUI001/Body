@@ -1,8 +1,9 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 390, height: 844 } });
 test('食物库分批显示，排序和搜索针对全部结果并重置页数', async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await page.getByLabel('记录晚餐').click();
   const rows = page.getByText(/千卡　蛋白质/);
   const more = page.getByText('显示更多食物', { exact: true });

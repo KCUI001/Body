@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 320, height: 720 } });
 
@@ -14,7 +15,7 @@ async function saveWeight(page, value, previousDay = false) {
 }
 
 test('F5-2 • 离线补记同一体重可核对目标，展开不改档案，最新值改变后收起', async ({ page, context }) => {
-  await page.goto('/');
+  await openDemo(page);
   await press(page, '示例 · 建档');
   await press(page, '同意并继续');
   await press(page, '女');
@@ -50,7 +51,7 @@ test('F5-2 • 离线补记同一体重可核对目标，展开不改档案，�
 });
 
 test('F5-2/3 • 危险信号优先，身体页不再提供热量复核，更新限制不会解除暂停', async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await tab(page, '身体');
   await saveWeight(page, '59', true);
   await page.getByLabel('核对热量目标', { exact: true }).click();

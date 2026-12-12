@@ -4,7 +4,6 @@ import {
   Platform,
   ActivityIndicator,
   View,
-  Image,
   ScrollView,
   Text,
   StyleSheet,
@@ -40,7 +39,10 @@ import TrainingScreen from '../training/TrainingScreen';
 import BodyScreen from '../metrics/BodyScreen';
 import FoodScreen from '../food/FoodScreen';
 import type { Meal } from '../food/model';
-import ProfileScreen, { DeleteData } from '../screens/ProfileScreen';
+import ProfileScreen from '../screens/ProfileScreen';
+import FirstSetup from './FirstSetup';
+import { MemberPicker, useMemberLabel } from './MemberPicker';
+import WelcomeScreen from '../screens/WelcomeScreen';
 import SetupScreen from '../screens/SetupScreen';
 import ProfileReceiptCard from '../screens/ProfileReceiptCard';
 import type { ProfileReceipt } from '../screens/profileReceipt';
@@ -69,18 +71,13 @@ function Nav({
   side: boolean;
   setup: () => void;
 }) {
-  const { demo, draft, profile, paused } = useBody();
   const wide = useWindowDimensions().width > 1180;
   return (
     <View style={side ? [s.side, { width: wide ? 218 : 182 }] : s.bottom}>
       {side && (
-        <Tap
-          accessibilityLabel="回到今日"
-          onPress={() => pick('今日')}
-          style={{ marginLeft: wide ? 17 : 7, marginBottom: 42 }}
-        >
-          <Brand size={39} />
-        </Tap>
+        <View style={{ marginBottom: 28 }}>
+          <MemberPicker side setup={setup} />
+        </View>
       )}
       {tabs.map(([name, Icon]) => {
         const on = tab === name;
@@ -104,46 +101,14 @@ function Nav({
         );
       })}
       {side && (
-        <View style={{ marginTop: 'auto', gap: 14 }}>
-          <Tap
-            style={[
-              row,
-              { gap: 11, paddingTop: 21, paddingHorizontal: 6, borderTopWidth: 1, borderTopColor: C.line },
-            ]}
-            onPress={demo ? setup : () => pick('我的')}
-          >
-            <Avatar />
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: C.ink }}>
-                {demo ? '示例体验' : paused ? '已暂停' : profile.name || '我的档案'}
-              </Text>
-              <Text style={{ fontSize: 15, color: C.blue }}>
-                {demo ? (draft ? '继续填写' : '建立档案') : '档案设置'}
-              </Text>
-            </View>
-            <ChevronRight color={C.muted} size={16} />
-          </Tap>
-        </View>
+        <Tap
+          accessibilityLabel="回到今日"
+          onPress={() => pick('今日')}
+          style={{ marginLeft: wide ? 17 : 7, marginTop: 'auto' }}
+        >
+          <Brand size={32} />
+        </Tap>
       )}
-    </View>
-  );
-}
-function Avatar() {
-  const { demo, profile } = useBody();
-  return demo ? (
-    <Image source={require('../../assets/avatar.jpg')} style={{ width: 42, height: 42, borderRadius: 22 }} />
-  ) : (
-    <View
-      style={{
-        width: 42,
-        height: 42,
-        backgroundColor: C.pale,
-        borderRadius: 22,
-        justifyContent: 'center',
-        alignItems: 'center',
-      }}
-    >
-      <Title style={{ color: C.blue }}>{Array.from(profile.name)[0] || '我'}</Title>
     </View>
   );
 }
@@ -163,6 +128,7 @@ function Main({
   const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
   const { profile, training, blocked, demo, draft, paused, unsaved, retry, risk } = useBody();
+  const member = useMemberLabel();
   const [tab, setTab] = useState<Tab>('今日');
   const [mode, setMode] = useState<Mode>('week');
   const [meal, setMeal] = useState<Meal>();
@@ -268,6 +234,9 @@ function Main({
   const hello =
     hours < 6 ? '夜深了' : hours < 11 ? '早上好' : hours < 14 ? '中午好' : hours < 18 ? '下午好' : '晚上好';
   const compact = width < 540;
+  const narrow = width / fontScale < 370;
+  const greeting = demo ? (narrow ? hello : hello + '，' + profile.name) : hello + '，' + member;
+  const dateText = narrow ? dateLabel(date).replace('  星期', ' 周') : dateLabel(date);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: side ? C.bg : 'white' }}>
       <View
@@ -291,6 +260,7 @@ function Main({
               ]}
             >
               <View style={[row, { gap: 9, flex: 1 }]}>
+                {!side && !sub && <MemberPicker side={false} setup={setup} />}
                 {sub && (
                   <Tap accessibilityLabel="返回" hitSlop={8} onPress={() => pick(tab, date)}>
                     <ArrowLeft color={C.ink} size={22} />
@@ -300,18 +270,14 @@ function Main({
                   <Text
                     numberOfLines={1}
                     accessibilityRole="header"
-                    style={{ fontSize: compact ? 23 : 29, fontWeight: '800', color: C.ink }}
+                    style={{ fontSize: compact ? (narrow ? 19 : 21) : 27, fontWeight: '700', color: C.ink }}
                   >
-                    {home
-                      ? date === today() && !blocked && !paused
-                        ? hello + (profile.name ? '，' + profile.name : '')
-                        : '今日'
-                      : page}
+                    {home ? (date === today() && !blocked && !paused ? greeting : '今日') : page}
                   </Text>
                   {home && (
-                    <View style={[row, { gap: 7 }]}>
-                      <CalendarDays size={15} color={C.muted} />
-                      <Text style={{ fontSize: 15, color: C.muted }}>{dateLabel(date)}</Text>
+                    <View style={[row, { gap: 5, flexWrap: 'wrap' }]}>
+                      {!compact && <CalendarDays size={15} color={C.muted} />}
+                      <Text style={{ fontSize: compact ? 14 : 15, color: C.muted }}>{dateText}</Text>
                       {date !== today() && <Link label="今天" onPress={() => setDate(today())} />}
                     </View>
                   )}
@@ -339,7 +305,7 @@ function Main({
                     onPress={() => ask(true)}
                   >
                     <Sparkles size={18} color={C.blue} strokeWidth={2.2} />
-                    {width / fontScale >= 390 && (
+                    {width / fontScale >= (demo ? 440 : 380) && (
                       <Text style={{ color: C.blue, fontSize: 15, fontWeight: '600' }}>问教练</Text>
                     )}
                   </Tap>
@@ -418,13 +384,7 @@ function Main({
               ) : tab === '身体' ? (
                 <BodyScreen onEditProfile={setup} />
               ) : (
-                <ProfileScreen
-                  setup={setup}
-                  done={() => {
-                    pick('今日');
-                    notify('本机数据已删除，当前为示例。');
-                  }}
-                />
+                <ProfileScreen setup={setup} />
               )}
               {!paused && tab !== '我的' && !unavailable && (
                 <Text style={{ color: C.muted, textAlign: 'center', fontSize: 15, marginTop: 4 }}>
@@ -450,10 +410,10 @@ function Main({
   );
 }
 export default function AppNavigator() {
-  const origin = useRef<PressOrigin>(null);
-  const [receipt, setReceipt] = useState<ProfileReceipt | null>(null);
-  const dismissReceipt = React.useCallback(() => setReceipt(null), []);
-  const { ready, failed, hydrate, legacy, draft, demo } = useBody();
+  const ready = useBody((s) => s.ready);
+  const failed = useBody((s) => s.failed);
+  const hydrate = useBody((s) => s.hydrate);
+  const sessionKey = useBody((s) => s.sessionKey);
   useEffect(() => {
     hydrate();
   }, [hydrate]);
@@ -464,52 +424,76 @@ export default function AppNavigator() {
           <Title>无法读取本机记录</Title>
           <Hint>为保护原数据，已暂停写入。请检查存储空间后重试。</Hint>
           <Button label="重新读取" onPress={hydrate} />
-          <DeleteData done={() => {}} />
         </Card>
       </SafeAreaView>
     );
   if (!ready) return <ActivityIndicator style={{ flex: 1 }} color={C.blue} />;
   return (
     <MotionProvider>
-      <NavigationContainer theme={{ ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg } }}>
-        <Stack.Navigator initialRouteName="Main" screenOptions={{ headerShown: false, animation: 'none' }}>
-          <Stack.Screen
-            name="Main"
-            initialParams={{
-              notice: legacy
-                ? '找到旧版档案，点「继续填写」可核对并沿用。'
-                : draft && demo
-                  ? '上次填写的档案已保存，可以继续填写。'
-                  : '',
-            }}
-          >
-            {(props) => <Main {...props} origin={origin} receipt={receipt} dismissReceipt={dismissReceipt} />}
-          </Stack.Screen>
-          <Stack.Screen
-            name="Setup"
-            options={{
-              presentation: 'transparentModal',
-              gestureEnabled: false,
-              contentStyle: { backgroundColor: 'transparent' },
-            }}
-          >
-            {({ navigation }) => (
-              <OriginPage source={origin.current} onClosed={() => navigation.goBack()}>
-                {(close) => (
-                  <SetupScreen
-                    close={close}
-                    finish={(result) => {
-                      setReceipt(result);
-                      navigation.reset({ index: 0, routes: [{ name: 'Main', params: { notice: '' } }] });
-                    }}
-                  />
-                )}
-              </OriginPage>
-            )}
-          </Stack.Screen>
-        </Stack.Navigator>
-      </NavigationContainer>
+      <MemberSession key={sessionKey} />
     </MotionProvider>
+  );
+}
+
+// Do not carry a coach thread, a setup receipt, a selected day or a partially
+// entered meal across members. Editing the active member keeps the same key.
+function MemberSession() {
+  const { demo, draft, legacy, adding } = useBody();
+  const [entry, setEntry] = useState(adding ? 'setup' : demo ? 'welcome' : 'main');
+  const origin = useRef<PressOrigin>(null);
+  const [receipt, setReceipt] = useState<ProfileReceipt | null>(null);
+  const dismissReceipt = React.useCallback(() => setReceipt(null), []);
+  const preview = () => setEntry('main');
+  if (entry === 'welcome') return <WelcomeScreen start={() => setEntry('setup')} preview={preview} />;
+  if (entry === 'setup')
+    return (
+      <FirstSetup
+        back={() => setEntry('welcome')}
+        finish={(result) => {
+          setReceipt(result);
+          setEntry('main');
+        }}
+      />
+    );
+  return (
+    <NavigationContainer theme={{ ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg } }}>
+      <Stack.Navigator initialRouteName="Main" screenOptions={{ headerShown: false, animation: 'none' }}>
+        <Stack.Screen
+          name="Main"
+          initialParams={{
+            notice: legacy
+              ? '找到旧版档案，点「继续填写」可核对并沿用。'
+              : draft && demo
+                ? '上次填写的档案已保存，可以继续填写。'
+                : '',
+          }}
+        >
+          {(props) => <Main {...props} origin={origin} receipt={receipt} dismissReceipt={dismissReceipt} />}
+        </Stack.Screen>
+        <Stack.Screen
+          name="Setup"
+          options={{
+            presentation: 'transparentModal',
+            gestureEnabled: false,
+            contentStyle: { backgroundColor: 'transparent' },
+          }}
+        >
+          {({ navigation }) => (
+            <OriginPage source={origin.current} onClosed={() => navigation.goBack()}>
+              {(close) => (
+                <SetupScreen
+                  close={close}
+                  finish={(result) => {
+                    setReceipt(result);
+                    navigation.reset({ index: 0, routes: [{ name: 'Main', params: { notice: '' } }] });
+                  }}
+                />
+              )}
+            </OriginPage>
+          )}
+        </Stack.Screen>
+      </Stack.Navigator>
+    </NavigationContainer>
   );
 }
 const s = StyleSheet.create({

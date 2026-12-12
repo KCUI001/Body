@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', reducedMotion: 'reduce' });
 const text = (page, value) => page.getByText(value, { exact: true });
@@ -6,7 +7,7 @@ const tab = (page, name) => page.getByRole('tab', { name, exact: true }).click()
 
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-07T19:00:00+08:00') });
-  await page.goto('/');
+  await openDemo(page);
   await expect(text(page, '开始训练')).toBeVisible();
 });
 

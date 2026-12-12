@@ -38,7 +38,7 @@ type State = Data & {
   switching: boolean;
   sessionKey: number;
   beginMember: () => Promise<boolean>;
-  cancelMember: () => Promise<boolean>;
+  cancelMember: (options?: { discardUnsaved: boolean }) => Promise<boolean>;
   switchMember: (id: string) => Promise<boolean>;
   demo: boolean;
   draft: Draft | null;
@@ -185,7 +185,11 @@ export function createBodyStore(storage: Storage) {
     }
 
     type Context = Awaited<ReturnType<typeof family.open>>;
-    function restore({ saved, members, activeId, adding, previous }: Context, sessionKey: number) {
+    function restore(
+      { saved, members, activeId, adding, previous }: Context,
+      sessionKey: number,
+      ready = true,
+    ) {
       const data = saved?.data;
       const draft = saved?.draft ?? (previous ? migrate(JSON.parse(previous)) : null);
       newId = family.pendingId() ?? firstId;
@@ -194,7 +198,7 @@ export function createBodyStore(storage: Storage) {
         demo: !data,
         draft,
         paused: !!saved?.paused,
-        ready: true,
+        ready,
         failed: false,
         unsaved: false,
         blocked: !!data && (!!data.risk || profileRisk(data.profile)),
@@ -216,12 +220,14 @@ export function createBodyStore(storage: Storage) {
       'patch' | 'activate' | 'retry' | 'erase' | 'stop' | 'beginMember' | 'cancelMember' | 'switchMember'
     > {
       const live = () => get().sessionKey === session && get().ready && !get().failed && !get().switching;
-      async function change(task: () => Promise<Context>) {
+      async function change(task: () => Promise<Context>, discardDraft = false) {
         if (!live()) return false;
         set({ switching: true });
         try {
           await queue;
-          if (get().unsaved) return false;
+          // An explicit discard can release the new-member form even when
+          // storage is full. Never grant this exception for a saved member.
+          if (get().unsaved && !(discardDraft && get().adding && family.pendingId())) return false;
           restore(await exclusive(task), session + 1);
           return true;
         } catch {
@@ -238,8 +244,8 @@ export function createBodyStore(storage: Storage) {
             return { saved: null, members: get().members, activeId: null, adding: true, previous: null };
           });
         },
-        cancelMember() {
-          return get().adding ? change(family.remove) : Promise.resolve(false);
+        cancelMember(options) {
+          return get().adding ? change(family.remove, options?.discardUnsaved) : Promise.resolve(false);
         },
         switchMember(id) {
           const s = get();
@@ -357,10 +363,12 @@ export function createBodyStore(storage: Storage) {
         set({ failed: false, switching: true });
         try {
           const loaded = await exclusive(family.open);
-          restore(loaded, get().sessionKey);
-          if (loaded.saved?.version === 2) {
+          const migrating = loaded.saved?.version === 2;
+          restore(loaded, get().sessionKey, !migrating);
+          if (migrating) {
             persist();
             await queue;
+            set({ ready: true });
           }
         } catch {
           set({ failed: true, ready: false });

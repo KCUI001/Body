@@ -1,11 +1,12 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 320, height: 720 } });
 const press = (page, text) => page.getByText(text, { exact: true }).first().click();
 const profile = (page) => page.getByRole('tab', { name: '我的', exact: true }).click();
 
 test('F1-2 • 可按训练和休息日分别复核热量与三大营养目标', async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await profile(page);
   await press(page, '目标怎么算？');
   await expect(page.getByText(/身体质量指数 BMI.*20\.9/)).toBeVisible();
@@ -19,7 +20,7 @@ test('F1-2 • 可按训练和休息日分别复核热量与三大营养目标',
 });
 
 test('F7-3 • 暂停本机档案仍可导出删除，区分未接入的系统能力', async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await press(page, '示例 · 建档');
   await press(page, '同意并继续');
   for (let i = 0; i < 5; i++) await press(page, '跳过这一步');
@@ -27,7 +28,7 @@ test('F7-3 • 暂停本机档案仍可导出删除，区分未接入的系统�
   await page.getByLabel('使用本机健康档案').click();
   await expect(page.getByText(/仍可导出或删除/)).toBeVisible();
   await expect(page.getByText('导出我的数据')).toBeVisible();
-  await expect(page.getByText('删除本机数据')).toBeVisible();
+  await expect(page.getByText('删除当前档案')).toBeVisible();
   await expect(page.getByText('目标怎么算？')).toHaveCount(0);
   const access = page.getByLabel('查看系统权限');
   await access.click();

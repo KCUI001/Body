@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
 const tap = (page, text) => page.getByText(text, { exact: true }).first().click();
@@ -30,7 +31,7 @@ async function traceMotion(page) {
 for (const reduced of [false, true]) {
   test('建档展开与收回、教练弹窗与重开' + (reduced ? '（减少动态效果）' : ''), async ({ page }) => {
     await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
-    await page.goto('/');
+    await openDemo(page);
     const trigger = page.getByText('示例 · 建档', { exact: true });
     await expect(trigger).toBeVisible();
     await traceMotion(page);
@@ -65,7 +66,7 @@ for (const reduced of [false, true]) {
 
 test('窄屏下按需展开动作、营养和食物来源，连点一次只记一份', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 });
-  await page.goto('/');
+  await openDemo(page);
   await tap(page, '开始训练');
   const second = page.getByText('靠墙俯卧撑', { exact: true });
   await expect(second).toHaveCount(0);

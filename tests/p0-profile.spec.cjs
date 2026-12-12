@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 const { readFile } = require('node:fs/promises');
 
 test.use({ viewport: { width: 320, height: 740 }, timezoneId: 'Asia/Taipei', reducedMotion: 'reduce' });
@@ -55,7 +56,7 @@ async function openV2(p, overrides = {}, draft = null) {
 test.beforeEach(async ({ page }) => {
   // Already Monday locally, still Sunday in UTC.
   await page.clock.install({ time: new Date('2026-12-27T16:30:00Z') });
-  await page.goto('/');
+  await openDemo(page);
   await expect(button(page, '开始训练')).toBeVisible();
 });
 
@@ -89,9 +90,9 @@ test('场地随草稿恢复，选择健身房不改徒手，首建不比较示�
   await expect(p.getByText(/课程不变/)).toBeVisible();
   expect((await load(p)).data.profile).not.toHaveProperty('venue');
   await mine(p);
-  await tap(p, '删除本机数据');
+  await tap(p, '删除当前档案');
   await tap(p, '确认永久删除');
-  await expect(button(p, '示例 · 建档')).toBeVisible();
+  await expect(button(p, '开始建档')).toBeVisible();
   expect(await load(p)).toBeNull();
 });
 

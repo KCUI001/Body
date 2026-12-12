@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 390, height: 844 } });
 const press = (p, text) => p.getByText(text, { exact: true }).first().click();
@@ -7,7 +8,7 @@ const enter = (p, name, value) => p.getByLabel(name, { exact: true }).fill(value
 const see = (p, text) => expect(p.getByText(text, { exact: true }).first()).toBeVisible();
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await see(page, '开始训练');
 });
 
@@ -52,11 +53,11 @@ test('建档、断点续填、训练反馈、导出和删除', async ({ page: p 
   expect(data.profile.allergies).toEqual(['花生']);
   expect(Object.values(data.training.logs)[0].fatigue).toBe('很累');
   expect(data.food.log).toEqual({});
-  await press(p, '删除本机数据');
+  await press(p, '删除当前档案');
   await press(p, '确认永久删除');
-  await see(p, '示例 · 建档');
+  await see(p, '开始建档');
   await p.reload();
-  await see(p, '示例 · 建档');
+  await see(p, '开始建档');
 });
 test('快记一餐、追加和身体数据回看', async ({ page: p }) => {
   await p.getByLabel('记录晚餐').click();
@@ -75,6 +76,7 @@ test('快记一餐、追加和身体数据回看', async ({ page: p }) => {
   await press(p, '保存记录');
   await expect(p.getByText(/60\.8\s*kg/).first()).toBeVisible();
   await p.reload();
+  await press(p, '先看示例');
   await see(p, '1,136');
 });
 test('跟练中问教练，危险信号停止两类计划', async ({ page: p }) => {
@@ -159,6 +161,9 @@ test('训练与休息首页无大图，首屏可见主行动和饮食余量', as
   const hero = p.locator('img[src*="run."], img[src*="rest."]');
   for (const width of [320, 390, 768, 1440]) {
     await p.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await expect(p.getByLabel('切换档案，当前为示例体验')).toBeInViewport();
+    const start = p.getByText('开始训练', { exact: true });
+    expect(await start.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
     await expect(p.getByText('今日营养', { exact: true })).toBeInViewport();
     await expect(p.getByText('开始训练', { exact: true })).toBeInViewport();
     await expect(p.getByText('还可摄入 924 千卡', { exact: true })).toBeInViewport();

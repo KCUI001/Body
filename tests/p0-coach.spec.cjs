@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 320, height: 680 }, timezoneId: 'Asia/Taipei' });
 const panel = (p) => p.getByTestId('dialog-panel');
@@ -20,7 +21,7 @@ async function twice(p, name) {
 test.beforeEach(async ({ page }) => {
   // Local Saturday, still Friday in UTC.
   await page.clock.install({ time: new Date('2026-12-12T00:30:00+08:00') });
-  await page.goto('/');
+  await openDemo(page);
   await expect(page.getByLabel('问教练', { exact: true })).toBeVisible();
 });
 

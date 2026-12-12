@@ -75,7 +75,7 @@ export default function SetupScreen({
   close: () => void;
   finish: (receipt: ProfileReceipt | null) => void;
 }) {
-  const { draft, demo, profile, patch, activate, legacy, unsaved, metrics } = useBody();
+  const { draft, demo, profile, patch, activate, legacy, unsaved, retry, metrics } = useBody();
   const finishing = React.useRef(false);
   const creating = demo || adding;
   const [consent, setConsent] = useState(!creating || (!!draft && !legacy));
@@ -96,6 +96,7 @@ export default function SetupScreen({
     pane.current?.scrollTo({ y: 0, animated: false });
   };
   function next(skip = false) {
+    if (useBody.getState().switching) return;
     let nextP = { ...p, skipped: p.skipped.filter((i) => i !== step) };
     if (step === 0) {
       for (const field of Object.keys(range) as Field[]) {
@@ -362,12 +363,19 @@ export default function SetupScreen({
                     {error}
                   </Text>
                 )}
-                {unsaved && <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>}
+                {unsaved && (
+                  <View>
+                    <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>
+                    <Link label="重试保存草稿" onPress={retry} />
+                  </View>
+                )}
                 <View style={[!stacked && row, { gap: 12, marginTop: 4 }]}>
                   {step > 0 && <Button variant="soft" label="上一步" onPress={() => move(step - 1)} />}
                   <Button
                     style={!stacked && { flex: 1 }}
-                    label={step === 4 ? (creating ? '生成我的计划' : '保存档案') : '下一步'}
+                    label={
+                      step < 4 ? '下一步' : adding ? '完成家人建档' : creating ? '生成我的计划' : '保存档案'
+                    }
                     onPress={() => next()}
                   />
                 </View>

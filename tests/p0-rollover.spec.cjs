@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 
 test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 const tab = (page, name) => page.getByRole('tab', { name, exact: true }).click();
@@ -13,7 +14,7 @@ for (const [timezoneId, offset] of [
     test('F2-1/F3-3 • 离线跨年关闭旧课，上一日的实际组数只留在日志', async ({ page, context }) => {
       const time = new Date('2026-12-31T23:58:00' + offset);
       await page.clock.install({ time });
-      await page.goto('/');
+      await openDemo(page);
       await page.clock.pauseAt(new Date('2026-12-31T23:59:52' + offset));
       await context.setOffline(true);
       await press(page, '开始训练');
@@ -38,7 +39,7 @@ test.describe('饮食页的本地日期', () => {
 
   test('F2/F4 • 预览明天至午夜，离线记餐后重开只在新的一天看到这顿饭', async ({ page, context }) => {
     await page.clock.install({ time: new Date('2026-12-14T23:58:00+08:00') });
-    await page.goto('/');
+    await openDemo(page);
     await press(page, '示例 · 建档');
     await press(page, '同意并继续');
     for (let step = 0; step < 5; step++) await press(page, '跳过这一步');
@@ -70,7 +71,7 @@ test.describe('饮食页的本地日期', () => {
 
   test('F4 • 系统时钟跳变后立即点回到今天，使用点击时的本地日历', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-14T12:00:00+08:00') });
-    await page.goto('/');
+    await openDemo(page);
     await tab(page, '饮食');
     await page.getByLabel('前一天').click();
     await page.clock.pauseAt(new Date('2026-12-14T12:01:00+08:00'));
@@ -81,7 +82,7 @@ test.describe('饮食页的本地日期', () => {
 });
 
 test('F2-4/F6-4 • 关闭普通提醒不隐藏危险提示，身体和我的仍能查看', async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await press(page, '先热身，疼痛时停下。');
   await press(page, '不再提示这一条');
   await page.getByLabel('问教练').click();

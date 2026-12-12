@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, Switch, Linking } from 'react-native';
 import { Download, Trash2, ShieldCheck, ChevronRight, UserRound } from 'lucide-react-native';
 import { useBody } from '../store/body';
+import { useMemberLabel } from '../navigation/MemberPicker';
 import {
   calculateBMI,
   activity,
@@ -16,33 +17,41 @@ import { ruleVersion } from '../utils/safety';
 import { Button, Card, Title, C, Tap, Hint, Link, between, row } from '../ui';
 import Constants from 'expo-constants';
 
-export function DeleteData({ done }: { done: () => void }) {
-  const erase = useBody((s) => s.erase);
+function DeleteData({ member }: { member: string }) {
+  const { erase, demo, switching } = useBody();
   const [confirm, set] = useState(false);
   const [error, fail] = useState(false);
   const [busy, wait] = useState(false);
   async function remove() {
     wait(true);
-    if (await erase()) {
-      set(false);
-      done();
-    } else {
+    if (!(await erase())) {
       fail(true);
       wait(false);
     }
   }
   return confirm ? (
     <View style={{ gap: 12 }}>
-      <Title style={{ color: C.red }}>永久删除本机的 Body 数据？</Title>
-      <Hint>档案、草稿、训练、饮食和身体记录都将删除，无法恢复。已导出的文件不受影响。</Hint>
-      {error && <Hint style={{ color: C.red }}>删除失败，请重试。</Hint>}
-      <Button variant="danger" disabled={busy} label="确认永久删除" onPress={remove} />
+      <Title style={{ color: C.red }}>永久删除「{member}」？</Title>
+      <Hint>
+        {demo
+          ? '这份建档草稿将被删除，无法恢复。'
+          : '这位成员的档案、草稿、训练、饮食和身体记录都将删除，无法恢复。'}
+        其他成员和已导出的文件不受影响。
+      </Hint>
+      {error && (
+        <Hint style={{ color: C.red }}>
+          未能删除。请检查存储空间及其他窗口的更改，重新打开并核对档案后再试。
+        </Hint>
+      )}
+      <Button variant="danger" disabled={busy || switching} label="确认永久删除" onPress={remove} />
       <Button variant="soft" disabled={busy} label="取消" onPress={() => set(false)} />
     </View>
   ) : (
     <Tap style={[row, { gap: 10, minHeight: 44 }]} onPress={() => set(true)}>
       <Trash2 color={C.red} size={20} />
-      <Text style={{ color: C.red, fontSize: 16, flexShrink: 1 }}>删除本机数据</Text>
+      <Text style={{ color: C.red, fontSize: 16, flexShrink: 1 }}>
+        {demo ? '删除建档草稿' : '删除当前档案'}
+      </Text>
     </Tap>
   );
 }
@@ -75,7 +84,8 @@ function SystemAccess() {
   );
 }
 
-export default function ProfileScreen({ setup, done }: { setup: () => void; done: () => void }) {
+export default function ProfileScreen({ setup }: { setup: () => void }) {
+  const member = useMemberLabel();
   const { profile: p, demo, draft, blocked, hidden, paused, patch } = useBody();
   const [details, expand] = useState(false);
   const [error, fail] = useState(false);
@@ -94,7 +104,7 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
           >
             <View style={[row, { gap: 10, maxWidth: '100%' }]}>
               <UserRound size={24} color={C.blue} />
-              <Title style={{ flexShrink: 1 }}>{demo ? '示例档案' : p.name || '个人档案'}</Title>
+              <Title style={{ flexShrink: 1 }}>{demo ? '示例档案' : member}</Title>
             </View>
             <View style={[row, { gap: 3, maxWidth: '100%' }]}>
               <Text style={{ color: C.blue, fontSize: 16, fontWeight: '600', flexShrink: 1 }}>
@@ -190,7 +200,9 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
           <ShieldCheck size={22} color={C.blue} />
           <Title style={{ flex: 1 }}>隐私与数据</Title>
         </View>
-        <Hint>仅存本机，未单独加密，无云备份。清除应用或浏览器数据会丢失记录。</Hint>
+        <Hint>
+          档案仅存本机，未单独加密。使用这台设备的人都能切换查看。清除应用或浏览器数据会丢失所有成员的记录。
+        </Hint>
         {!demo && (
           <View style={{ gap: 6 }}>
             <View style={[between, { gap: 10 }]}>
@@ -213,6 +225,8 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
         {(!demo || draft) && (
           <>
             <Tap
+              accessibilityLabel="导出我的数据"
+              accessibilityHint={'仅导出「' + member + '」的数据。JSON 含个人信息，请妥善保管。'}
               style={[row, { gap: 10, minHeight: 44 }]}
               onPress={async () => {
                 try {
@@ -226,11 +240,11 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
               <Download color={C.blue} size={20} />
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={{ color: C.blue, fontSize: 16 }}>导出我的数据</Text>
-                <Hint>JSON 含个人信息，请妥善保管。</Hint>
+                <Hint>仅导出「{member}」的数据。JSON 含个人信息，请妥善保管。</Hint>
               </View>
             </Tap>
             {error && <Hint style={{ color: C.red }}>无法导出，请检查设备的存储和分享功能。</Hint>}
-            <DeleteData done={done} />
+            <DeleteData member={member} />
           </>
         )}
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}

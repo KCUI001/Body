@@ -1,10 +1,11 @@
 const { test, expect } = require('@playwright/test');
+const { openDemo } = require('./preview.cjs');
 const { readFile } = require('node:fs/promises');
 
 test.use({ viewport: { width: 390, height: 844 } });
 
 test('大档案从 v2 迁移，打卡后重启、导出和删除', async ({ page }) => {
-  await page.goto('/');
+  await openDemo(page);
   await expect(page.getByText('开始训练')).toBeVisible();
   const size = await page.evaluate(() => {
     const date = (days) => {
@@ -82,10 +83,10 @@ test('大档案从 v2 迁移，打卡后重启、导出和删除', async ({ page
   expect(
     Object.values(data.food.log).every((day) => day.晚餐.length === 6 && day.早餐[0].food.name === '燕麦'),
   ).toBe(true);
-  await page.getByText('删除本机数据').click();
+  await page.getByText('删除当前档案').click();
   await page.getByText('确认永久删除').click();
-  await expect(page.getByText('示例 · 建档')).toBeVisible();
+  await expect(page.getByText('开始建档')).toBeVisible();
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(['unrelated']);
   await page.reload();
-  await expect(page.getByText('示例 · 建档')).toBeVisible();
+  await expect(page.getByText('开始建档')).toBeVisible();
 });
