@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createLocalStore, legacyKey } from './local';
+import { firstId, Storage } from './local';
+import { createFamilyStore, exclusive, Member } from './family';
 import { Profile, Risk } from '../types';
 import { today, addDays } from '../utils/date';
 import { profileRisk, diets, goals } from '../utils/calculations';
@@ -31,6 +32,14 @@ export type Data = {
   risk: Risk | null;
 };
 type State = Data & {
+  members: Member[];
+  activeId: string | null;
+  adding: boolean;
+  switching: boolean;
+  sessionKey: number;
+  beginMember: () => Promise<boolean>;
+  cancelMember: () => Promise<boolean>;
+  switchMember: (id: string) => Promise<boolean>;
   demo: boolean;
   draft: Draft | null;
   ready: boolean;
@@ -44,9 +53,8 @@ type State = Data & {
   stop: (risk: Risk) => void;
   activate: (p: Profile) => void;
   erase: () => Promise<boolean>;
-  retry: () => void;
+  retry: () => Promise<void>;
 };
-const local = createLocalStore(AsyncStorage);
 
 export function defaultProfile(): Profile {
   return {
@@ -151,145 +159,217 @@ export function personalData(s: State): Data {
   return { profile, food, training, metrics, habits, hidden, risk };
 }
 
-// One writer, including erasure. A late write must never resurrect deleted records.
-let queue = Promise.resolve();
-let deleting = false;
-export const useBody = create<State>((set, get) => {
-  function persist() {
-    const state = get();
-    if (deleting || !state.ready || state.failed || (state.demo && !state.draft)) return;
-    const snapshot = {
-      data: state.demo ? null : personalData(state),
-      draft: state.draft,
-      paused: state.paused,
-    };
-    queue = queue
-      .then(async () => {
-        await local.save(snapshot);
-        if (state.legacy && !state.demo) {
-          await AsyncStorage.removeItem(legacyKey);
-          set({ legacy: false });
-        }
-        if (get().unsaved) set({ unsaved: false });
-      })
-      .catch(() => set({ unsaved: true }));
-  }
-  return {
-    ...example(),
-    ready: false,
-    failed: false,
-    unsaved: false,
-    draft: null,
-    blocked: false,
-    legacy: false,
-    demo: true,
-    paused: false,
-    async hydrate() {
-      set({ failed: false, ready: false });
-      try {
-        const saved = await local.read();
-        if (saved) {
-          const { data, draft, paused } = saved;
-          set({
-            ...(data || example()),
-            demo: !data,
-            draft,
-            paused: !!paused,
-            ready: true,
-            blocked: !!data && (!!data.risk || profileRisk(data.profile)),
-            legacy: !data && !!(await AsyncStorage.getItem(legacyKey)),
-          });
-          if (saved.version === 2) persist();
-        } else {
-          const old = await AsyncStorage.getItem(legacyKey);
-          set({ legacy: !!old, draft: old ? migrate(JSON.parse(old)) : null, ready: true });
-        }
-      } catch {
-        set({ failed: true });
-      }
-    },
-    patch(delta) {
-      // An unfinished profile edit must not undo later recovery or weight entries.
+export function createBodyStore(storage: Storage) {
+  const family = createFamilyStore(storage);
+  let queue = Promise.resolve();
+  let newId = firstId;
+
+  return create<State>((set, get) => {
+    function persist() {
       const state = get();
-      if (delta.profile && state.draft && !state.demo) {
-        const { weight, restrictions } = delta.profile;
-        const weightChanged = weight !== state.profile.weight;
-        const draft = state.draft;
-        delta.draft = {
-          ...draft,
-          profile: {
-            ...draft.profile,
-            ...(weightChanged ? { weight } : {}),
-            restrictions: [
-              ...new Set([
-                ...draft.profile.restrictions.filter(
-                  (a) => !state.profile.restrictions.includes(a) || restrictions.includes(a),
-                ),
-                ...restrictions,
-              ]),
-            ],
-          },
-          numbers: weightChanged ? { ...draft.numbers, weight: String(weight) } : draft.numbers,
-        };
-      }
-      const next = { ...state, ...delta };
-      set({ ...delta, blocked: !!next.risk || profileRisk(next.profile) });
-      persist();
-    },
-    stop(risk) {
-      const { profile, training, patch } = get();
-      const active = Object.keys(training.logs).filter((d) => training.logs[d].status === 'active');
-      patch({
-        risk,
-        training: active.reduce((t, d) => stopTraining(profile, t, d, undefined, true), training),
+      if (state.demo && !state.draft) return;
+      const snapshot = {
+        data: state.demo ? null : personalData(state),
+        draft: state.draft,
+        paused: state.paused,
+      };
+      queue = queue
+        // AsyncStorage on web commits in microtasks. An asynchronous Web Lock
+        // here would lose the last keystroke or step on immediate reload.
+        .then(() => family.save(snapshot))
+        .then(() => {
+          if (get().unsaved || (get().legacy && snapshot.data))
+            set({ unsaved: false, ...(snapshot.data && { legacy: false }) });
+        })
+        .catch(() => set({ unsaved: true }));
+    }
+
+    type Context = Awaited<ReturnType<typeof family.open>>;
+    function restore({ saved, members, activeId, adding, previous }: Context, sessionKey: number) {
+      const data = saved?.data;
+      const draft = saved?.draft ?? (previous ? migrate(JSON.parse(previous)) : null);
+      newId = family.pendingId() ?? firstId;
+      set({
+        ...(data || (adding ? blank(defaultProfile()) : example())),
+        demo: !data,
+        draft,
+        paused: !!saved?.paused,
+        ready: true,
+        failed: false,
+        unsaved: false,
+        blocked: !!data && (!!data.risk || profileRisk(data.profile)),
+        legacy: !!previous,
+        members,
+        activeId,
+        adding,
+        sessionKey,
+        ...actions(sessionKey),
       });
-    },
-    activate(profile) {
-      const s = get(),
-        d = today();
-      const base = s.demo ? blank({ ...profile, start: d }) : { ...personalData(s), profile };
-      if (!s.demo) {
-        const locked = s.profile.restrictions.filter((a) => {
-          const status = s.metrics.recovery[a];
-          return status && status.phase !== '已恢复';
-        });
-        base.profile = { ...profile, restrictions: [...new Set([...profile.restrictions, ...locked])] };
+    }
+
+    // Freeze mutations before waiting for the last queued write. Bind callbacks
+    // to their session so an old screen cannot edit or erase the next member.
+    function actions(
+      session: number,
+    ): Pick<
+      State,
+      'patch' | 'activate' | 'retry' | 'erase' | 'stop' | 'beginMember' | 'cancelMember' | 'switchMember'
+    > {
+      const live = () => get().sessionKey === session && get().ready && !get().failed && !get().switching;
+      async function change(task: () => Promise<Context>) {
+        if (!live()) return false;
+        set({ switching: true });
+        try {
+          await queue;
+          if (get().unsaved) return false;
+          restore(await exclusive(task), session + 1);
+          return true;
+        } catch {
+          return false;
+        } finally {
+          set({ switching: false });
+        }
       }
-      if (profile.weight && (s.demo || profile.weight !== s.profile.weight)) {
-        const { entries } = base.metrics;
-        base.metrics = {
-          ...base.metrics,
-          entries: { ...entries, [d]: { ...entries[d], weight: profile.weight } },
-        };
-      }
-      set({ ...base, blocked: !!base.risk || profileRisk(profile), demo: false, paused: false, draft: null });
-      persist();
-    },
-    retry: persist,
-    async erase() {
-      if (deleting) return false;
-      deleting = true;
-      try {
-        const deletion = queue.then(local.erase);
-        queue = deletion.catch(() => {});
-        await deletion;
-        set({
-          ...example(),
-          demo: true,
-          draft: null,
-          legacy: false,
-          blocked: false,
-          unsaved: false,
-          paused: false,
-          ready: true,
-          failed: false,
-        });
-        return true;
-      } catch {
-        return false;
-      } finally {
-        deleting = false;
-      }
-    },
-  };
-});
+      return {
+        beginMember() {
+          if (get().demo) return Promise.resolve(false);
+          return change(async () => {
+            await family.begin();
+            return { saved: null, members: get().members, activeId: null, adding: true, previous: null };
+          });
+        },
+        cancelMember() {
+          return get().adding ? change(family.remove) : Promise.resolve(false);
+        },
+        switchMember(id) {
+          const s = get();
+          if (s.demo || s.activeId === id || !s.members.some((m) => m.id === id))
+            return Promise.resolve(false);
+          return change(() => family.select(id));
+        },
+        erase() {
+          if (get().adding || (get().demo && !get().draft)) return Promise.resolve(false);
+          return change(family.remove);
+        },
+        retry() {
+          if (live() && get().unsaved) persist();
+          return queue;
+        },
+        patch(delta) {
+          if (!live()) return;
+          // An unfinished profile edit must not undo later recovery or weight entries.
+          const state = get();
+          if (delta.profile && state.draft && !state.demo) {
+            const { weight, restrictions } = delta.profile;
+            const weightChanged = weight !== state.profile.weight;
+            const draft = state.draft;
+            delta.draft = {
+              ...draft,
+              profile: {
+                ...draft.profile,
+                ...(weightChanged ? { weight } : {}),
+                restrictions: [
+                  ...new Set([
+                    ...draft.profile.restrictions.filter(
+                      (a) => !state.profile.restrictions.includes(a) || restrictions.includes(a),
+                    ),
+                    ...restrictions,
+                  ]),
+                ],
+              },
+              numbers: weightChanged ? { ...draft.numbers, weight: String(weight) } : draft.numbers,
+            };
+          }
+          const next = { ...state, ...delta };
+          const members =
+            !state.demo && delta.profile && state.profile.name !== delta.profile.name
+              ? state.members.map((m) => (m.id === state.activeId ? { ...m, name: next.profile.name } : m))
+              : state.members;
+          set({ ...delta, members, blocked: !!next.risk || profileRisk(next.profile) });
+          if (!state.demo || delta.draft) persist();
+        },
+        stop(risk) {
+          if (!live()) return;
+          const { profile, training, patch } = get();
+          const active = Object.keys(training.logs).filter((d) => training.logs[d].status === 'active');
+          patch({
+            risk,
+            training: active.reduce((t, d) => stopTraining(profile, t, d, undefined, true), training),
+          });
+        },
+        activate(profile) {
+          if (!live()) return;
+          const s = get(),
+            d = today();
+          const base = s.demo ? blank({ ...profile, start: d }) : { ...personalData(s), profile };
+          if (!s.demo) {
+            const locked = s.profile.restrictions.filter((a) => {
+              const status = s.metrics.recovery[a];
+              return status && status.phase !== '已恢复';
+            });
+            base.profile = { ...profile, restrictions: [...new Set([...profile.restrictions, ...locked])] };
+          }
+          if (profile.weight && (s.demo || profile.weight !== s.profile.weight)) {
+            const { entries } = base.metrics;
+            base.metrics = {
+              ...base.metrics,
+              entries: { ...entries, [d]: { ...entries[d], weight: profile.weight } },
+            };
+          }
+          const activeId = s.activeId ?? newId;
+          const member = { id: activeId, name: profile.name };
+          const members = s.demo
+            ? [...s.members, member]
+            : s.members.map((m) => (m.id === activeId ? member : m));
+          set({
+            ...base,
+            blocked: !!base.risk || profileRisk(profile),
+            demo: false,
+            adding: false,
+            members,
+            activeId,
+            paused: false,
+            draft: null,
+          });
+          persist();
+        },
+      };
+    }
+
+    return {
+      ...example(),
+      ...actions(0),
+      ready: false,
+      failed: false,
+      unsaved: false,
+      draft: null,
+      blocked: false,
+      legacy: false,
+      demo: true,
+      paused: false,
+      members: [],
+      activeId: null,
+      adding: false,
+      switching: false,
+      sessionKey: 0,
+      async hydrate() {
+        if (get().switching || get().ready) return;
+        set({ failed: false, switching: true });
+        try {
+          const loaded = await exclusive(family.open);
+          restore(loaded, get().sessionKey);
+          if (loaded.saved?.version === 2) {
+            persist();
+            await queue;
+          }
+        } catch {
+          set({ failed: true, ready: false });
+        } finally {
+          set({ switching: false });
+        }
+      },
+    };
+  });
+}
+
+export const useBody = createBodyStore(AsyncStorage);

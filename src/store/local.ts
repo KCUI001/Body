@@ -2,18 +2,25 @@ import type AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Data, Draft } from './body';
 import type { Food } from '../food/library';
 
-type Storage = Pick<
+export type Storage = Pick<
   typeof AsyncStorage,
   'getItem' | 'setItem' | 'getAllKeys' | 'multiSet' | 'multiGet' | 'multiRemove'
 >;
-type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
+export type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
 type Parts = Record<string, string[]>;
 type Manifest = Snapshot & { version: 3; revision: string; parts: Parts };
 
 export const legacyKey = '@fitlife:user_data';
-const oldKey = '@body:local:v2';
-const head = '@body:local:v3';
-const prefix = head + ':part:';
+export const oldKey = '@body:local:v2';
+export const firstId = 'default';
+export const memberPrefix = '@body:member:';
+export const headFor = (id: string) => (id === firstId ? '@body:local:v3' : memberPrefix + id);
+type Slot = {
+  id: string;
+  order: number;
+  check: () => Promise<void>;
+  published: (json: string) => void;
+};
 // Even three UTF-8 bytes per code unit stay well below an Android CursorWindow row.
 const maxChars = 128 * 1024;
 
@@ -113,13 +120,16 @@ function validate(s: Snapshot) {
 }
 
 // A second tab may be staging a new revision while we open the last committed one.
-function abandoned(key: string) {
+function abandoned(key: string, prefix: string) {
   if (!key.startsWith(prefix)) return false;
   const created = parseInt(key.slice(prefix.length).split('-')[0], 36);
   return Date.now() - created > 60_000;
 }
 
-export function createLocalStore(storage: Storage) {
+export function createLocalStore(storage: Storage, slot?: Slot) {
+  const id = slot?.id ?? firstId;
+  const head = headFor(id);
+  const prefix = head + ':part:';
   let current: Manifest | null = null;
   let migrating = false;
   let pendingRemoval: string[] = [];
@@ -132,7 +142,7 @@ export function createLocalStore(storage: Storage) {
   async function read() {
     const json = await storage.getItem(head);
     if (json === null) {
-      const old = await storage.getItem(oldKey);
+      const old = id === firstId ? await storage.getItem(oldKey) : null;
       const snapshot = old === null ? null : JSON.parse(old);
       if (old !== null) {
         if (snapshot?.version !== 2) throw Error('Unknown Body version');
@@ -141,12 +151,18 @@ export function createLocalStore(storage: Storage) {
       current = null;
       migrating = !!snapshot;
       // Staging may have been interrupted before the manifest was published.
-      pendingRemoval = (await storage.getAllKeys()).filter(abandoned);
+      pendingRemoval = (await storage.getAllKeys()).filter((key) => abandoned(key, prefix));
       await cleanup().catch(() => {});
       return snapshot as (Snapshot & { version: 2 }) | null;
     }
     const manifest: Manifest = JSON.parse(json);
-    if (manifest.version !== 3 || !manifest.revision || !manifest.parts || Array.isArray(manifest.parts))
+    if (
+      manifest.version !== 3 ||
+      !manifest.revision ||
+      !manifest.parts ||
+      typeof manifest.parts !== 'object' ||
+      Array.isArray(manifest.parts)
+    )
       throw Error('Invalid manifest');
     validate(manifest);
     const keys = Object.values(manifest.parts).flat();
@@ -178,7 +194,9 @@ export function createLocalStore(storage: Storage) {
     migrating = false;
     const live = new Set(keys);
     pendingRemoval = (await storage.getAllKeys()).filter(
-      (key) => key === oldKey || (key === legacyKey && !!manifest.data) || (!live.has(key) && abandoned(key)),
+      (key) =>
+        (id === firstId && (key === oldKey || (key === legacyKey && !!manifest.data))) ||
+        (!live.has(key) && abandoned(key, prefix)),
     );
     await cleanup().catch(() => {});
     return manifest;
@@ -214,7 +232,8 @@ export function createLocalStore(storage: Storage) {
       parts[name] = keys;
     }
     const next: Manifest = { ...snapshot, version: 3, revision, parts };
-    const json = JSON.stringify({ ...next, data: metadata(next.data) });
+    const member = slot && { id, order: slot.order };
+    const json = JSON.stringify({ ...next, data: metadata(next.data), member });
     if (json.length > maxChars) throw Error('Body metadata too large');
     // Copy-on-write: only the final setItem publishes the new snapshot. Web multiSet
     // can partially succeed, so never overwrite any currently referenced value.
@@ -226,8 +245,8 @@ export function createLocalStore(storage: Storage) {
       }
       // AsyncStorage on web settles in microtasks. Keep the commit in the same
       // event turn, even when the user reloads immediately after a tap.
-      if (writes.length && (await storage.getItem(head)) !== stored)
-        throw Error('Body data changed during save');
+      if (slot) await slot.check();
+      if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
       await storage.setItem(head, json);
     } catch (error) {
       pendingRemoval = writes.map(([key]) => key);
@@ -235,6 +254,7 @@ export function createLocalStore(storage: Storage) {
       throw error;
     }
     current = next;
+    slot?.published(json);
     if (migrating) retired.push(oldKey);
     migrating = false;
     pendingRemoval = retired;
@@ -243,9 +263,25 @@ export function createLocalStore(storage: Storage) {
 
   async function erase() {
     const keys = await storage.getAllKeys();
-    await storage.multiRemove(
-      keys.filter((key) => key === head || key === oldKey || key === legacyKey || key.startsWith(prefix)),
+    if (slot) await slot.check();
+    const owned = keys.filter(
+      (key) =>
+        key === head || (id === firstId && (key === oldKey || key === legacyKey)) || key.startsWith(prefix),
     );
+    try {
+      await storage.multiRemove(owned);
+    } catch (error) {
+      // Web multiRemove can fail after removing only part of the batch. Finish
+      // that same deletion, never restore shards or include newly created keys.
+      const remaining = new Set(await storage.getAllKeys());
+      const rest = owned.filter((key) => remaining.has(key));
+      if (rest.length === owned.length) throw error;
+      if (remaining.has(head)) {
+        if (!slot) throw error;
+        await slot.check();
+      }
+      if (rest.length) await storage.multiRemove(rest);
+    }
     current = null;
     migrating = false;
     pendingRemoval = [];
