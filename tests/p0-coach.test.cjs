@@ -131,6 +131,51 @@ test('只采纳唯一名称，过敏、素食和自定义配料提示沿用现�
   assert.equal(answerFor('白米饭', context('记录午餐', now, { food: duplicated })).action, undefined);
 });
 
+test('完整食物名中的餐次不改变记录页，名称外的明确餐次仍生效', () => {
+  const bread = customFood({ name: '全麦早餐面包', kcal: '330', protein: '12', fat: '6', carbs: '57' });
+  const food = record(emptyFood, now, '午餐', { food: bread, grams: 100 }, 'append');
+  const ctx = context('记录晚餐', now, { food });
+  for (const [question, meal] of [
+    ['全麦早餐面包', '晚餐'],
+    ['吃了全麦早餐面包', '晚餐'],
+    ['全麦早餐面包有多少热量？', '晚餐'],
+    ['加餐记录全麦早餐面包', '加餐'],
+    ['今天午餐吃了全麦早餐面包', '午餐'],
+    ['早餐全麦早餐面包', '早餐'],
+    ['全麦早餐面包加餐', '加餐'],
+  ]) {
+    const result = answerFor(question, ctx);
+    assert.equal(result.action?.item, bread, question);
+    assert.equal(result.action.meal, meal, question);
+    assert.match(result.source, /全麦早餐面包 · 本机自定义食物/);
+  }
+  const restricted = context('记录晚餐', now, { food, profile: { ...profile, allergies: ['牛奶'] } });
+  const reply = answerFor(bread.name, restricted);
+  assert.match(reply.warning, /自定义食物，请核对配料/);
+  assert.equal(reply.warning.match(/请核对配料/g).length, 1);
+  assert.equal(reply.action.kind, 'eat');
+  assert.equal(reply.action.meal, '晚餐');
+  assert.equal(answerFor('早餐记录全麦面包', ctx).action.item.name, '全麦面包');
+});
+
+test('带餐次的同名或未知食物不会删词后采纳内置食物', () => {
+  const first = customFood({ name: '全麦早餐面包', kcal: '330', protein: '12', fat: '6', carbs: '57' });
+  const other = customFood({ name: first.name, kcal: '340', protein: '12', fat: '6', carbs: '59.5' });
+  const prefix = customFood({ name: '早餐白米饭', kcal: '150', protein: '3', fat: '2', carbs: '30' });
+  for (const custom of [[], [first, other]]) {
+    const ctx = context('记录晚餐', now, { food: { ...emptyFood, custom } });
+    for (const q of ['全麦早餐面包', '记录全麦早餐面包', '加餐吃了全麦早餐面包']) {
+      assert.equal(answerFor(q, ctx).action, undefined, q);
+    }
+  }
+  const ctx = context('记录晚餐', now, { food: { ...emptyFood, custom: [prefix] } });
+  assert.equal(answerFor(prefix.name, ctx).action.item, prefix);
+  assert.equal(answerFor(prefix.name, ctx).action.meal, '晚餐');
+  assert.equal(answerFor('早餐记录白米饭', ctx).action.item, rice);
+  const duplicate = { ...emptyFood, custom: [prefix, { ...other, name: prefix.name }] };
+  assert.equal(answerFor(prefix.name, context('记录晚餐', now, { food: duplicate })).action, undefined);
+});
+
 test('未知或歧义问题不套用当前动作、不采纳部分匹配、不引用虚构来源', () => {
   for (const q of [
     '火星饼多少热量？',
