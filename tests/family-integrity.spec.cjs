@@ -7,13 +7,14 @@ const nameField = (p) => p.getByLabel('称呼', { exact: true });
 const data = (p) => p.evaluate(() => ({ ...localStorage }));
 const active = (p, name) => expect(button(p, '切换档案，当前为' + name)).toBeVisible();
 
-async function setup(p, name, adding = false) {
+async function setup(p, name, adding = false, weight = '') {
   if (!adding) {
     await p.goto('/');
     await press(p, '开始建档');
   }
   await press(p, '同意并继续');
   await nameField(p).fill(name);
+  if (weight) await p.getByLabel('体重', { exact: true }).fill(weight);
   for (let i = 0; i < 4; i++) await press(p, '下一步');
   await press(p, adding ? '完成家人建档' : '生成我的计划');
   await active(p, name);
@@ -203,4 +204,129 @@ test('缺少受限动作列表的目标不会被提升为默认档案，刷新�
   await p.reload();
   await active(p, '乙');
   expect(await data(p)).toEqual(original);
+});
+
+const water = (p) => p.getByRole('checkbox', { name: '饮水', exact: true });
+for (const locks of [true, false]) {
+  for (const [mode, weight, reverse] of [
+    ['同刻', ''],
+    ['同刻', '60'],
+    ['同刻', '', true],
+    ['同刻', '60', true],
+    ['先保存', '60'],
+    ['先删除', ''],
+  ]) {
+    const timing = reverse ? '同刻，删除页后打开' : mode;
+    const parts = weight ? '有测量分片' : '无测量分片';
+    test(`删除与打卡 · ${locks ? 'Web Locks' : '无 Web Locks'} · ${timing} · ${parts}`, async ({
+      page,
+      context,
+    }) => {
+      if (!locks)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+      await setup(page, '甲');
+      const original = await data(page);
+      await begin(page);
+      await setup(page, '乙', true, weight);
+      const other = await context.newPage();
+      await other.goto('/');
+      await active(other, '乙');
+      const writer = reverse ? page : other;
+      const deleting = reverse ? other : page;
+      const before = await data(writer);
+      const head = Object.keys(before).find((k) => k.startsWith('@body:member:') && !k.includes(':part:'));
+      expect(Object.keys(JSON.parse(before[head]).parts).some((k) => k.startsWith('measurements:'))).toBe(
+        !!weight,
+      );
+      await deleting.getByRole('tab', { name: '我的', exact: true }).click();
+      await press(deleting, '删除当前档案');
+      const remove = button(deleting, '确认永久删除');
+      const check = water(writer);
+      const error = deleting.getByText(/未能删除。/);
+      const retry = button(writer, '重试保存');
+      // Pin the losing renderer's old view even after the winner commits.
+      // Reads stay stale, but any attempted write still hits real storage.
+      if (mode !== '同刻') {
+        await (mode === '先保存' ? deleting : writer).evaluate(() => {
+          const old = { ...localStorage };
+          const keys = Object.keys(old);
+          Object.defineProperty(Storage.prototype, 'length', { get: () => keys.length });
+          Storage.prototype.key = (i) => keys[i] ?? null;
+          Storage.prototype.getItem = (key) => old[key] ?? null;
+        });
+      }
+      if (mode === '同刻') await simultaneous([remove, check]);
+      else if (mode === '先保存') {
+        await check.click();
+        await expect.poll(async () => (await data(writer))[head]).not.toBe(before[head]);
+        await remove.click();
+      } else {
+        await remove.click();
+        await active(deleting, '甲');
+        await check.click();
+      }
+      await expect(button(deleting, '切换档案，当前为甲').or(error)).toBeVisible();
+      const deleted = !(await error.isVisible());
+      if (mode !== '同刻') expect(deleted).toBe(mode === '先删除');
+      if (deleted) {
+        await expect(retry).toBeVisible();
+        await retry.click();
+        await expect(retry).toBeVisible();
+        expect(await data(writer)).toEqual(original);
+      } else {
+        await expect(check).toBeChecked();
+        await expect(retry).toHaveCount(0);
+        const saved = await data(writer);
+        expect(saved).toMatchObject(original);
+        const parts = JSON.parse(saved[head]).parts;
+        for (const key of Object.values(parts).flat()) expect(saved[key]).toBeTruthy();
+        expect(Object.keys(parts).some((k) => k.startsWith('habits:'))).toBe(true);
+        await remove.click();
+        await expect(error).toBeVisible();
+        expect(await data(writer)).toEqual(saved);
+      }
+      const pages = [deleting, writer];
+      await Promise.all(pages.map((p) => p.reload()));
+      for (const p of pages) {
+        await active(p, deleted ? '甲' : '乙');
+        if (deleted) expect(await data(p)).toEqual(original);
+        else await expect(water(p)).toBeChecked();
+      }
+    });
+  }
+}
+
+for (const locks of [true, false]) {
+  test(
+    '另一页只读，切回原页打卡后立即刷新仍能恢复' + (locks ? '' : '（无 Web Locks）'),
+    async ({ page, context }) => {
+      if (!locks)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+      await setup(page, '甲');
+      const other = await context.newPage();
+      await other.goto('/');
+      await active(other, '甲');
+      await page.bringToFront();
+      await water(page).click();
+      await page.reload();
+      await expect(water(page)).toBeChecked();
+    },
+  );
+}
+
+test('新增档案输入后和打卡后立即刷新都能恢复最后一次修改', async ({ page }) => {
+  await setup(page, '甲');
+  await begin(page);
+  await press(page, '同意并继续');
+  await nameField(page).fill('新成员');
+  await nameField(page).pressSequentially('12345');
+  await page.reload();
+  await expect(nameField(page)).toHaveValue('新成员12345');
+  for (let i = 0; i < 4; i++) await press(page, '下一步');
+  await press(page, '完成家人建档');
+  await active(page, '新成员12345');
+  await water(page).click();
+  await page.reload();
+  await active(page, '新成员12345');
+  await expect(water(page)).toBeChecked();
 });

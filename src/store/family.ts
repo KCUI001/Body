@@ -51,42 +51,106 @@ function membersOf(rows: Header[]) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-// Web Locks serialize callbacks but one renderer can still see stale
-// localStorage after the previous callback has returned. Pin a token when
-// opening the family. Before changing its order, compare and replace the
-// token in one transaction, waiting for commit before touching manifests.
-// This store holds only a random nonce, never a member ID or snapshot.
-function browserVersion(expected?: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('body-publication-lock', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('mutex');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      try {
-        const tx = db.transaction('mutex', expected === undefined ? 'readonly' : 'readwrite');
+// Web Locks alone cannot flush another renderer's localStorage cache.
+// Keep an IndexedDB connection open while ordinary edits are allowed. An
+// upgrade must revoke those connections and drain their pending transactions
+// before it can check the nonce and authorize a deletion or order change.
+// The database still contains only one random token, never a snapshot.
+function browserWriter() {
+  const name = 'body-publication-lock';
+  const nonce = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
+  let version: string | undefined;
+  let connection: IDBDatabase | undefined;
+
+  function connect(upgrade?: number) {
+    return new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name, upgrade);
+      let blocked = false;
+      request.onblocked = () => {
+        blocked = true;
+        reject(Error('Cannot obtain exclusive family access'));
+      };
+      let reserved: string | undefined;
+      request.onerror = () => reject(request.error);
+      request.onupgradeneeded = (event) => {
+        const tx = request.transaction!;
+        if (blocked) return tx.abort();
+        const db = request.result;
+        if (!event.oldVersion) db.createObjectStore('mutex');
+        if (!upgrade) return;
         const store = tx.objectStore('mutex');
         const read = store.get(0);
-        let version: string;
-        tx.oncomplete = () => resolve(version);
-        tx.onabort = () => reject(tx.error ?? Error('Body family changed in another session'));
         read.onsuccess = () => {
-          version = read.result ?? '';
-          if (expected === undefined) return;
-          if (version !== expected) {
-            tx.abort();
-            return;
+          if ((read.result ?? '') !== version) tx.abort();
+          else {
+            reserved = nonce();
+            store.put(reserved, 0);
           }
-          version = crypto.getRandomValues(new Uint32Array(4)).join('-');
-          store.put(version, 0);
         };
-      } catch (error) {
-        reject(error);
-      } finally {
-        db.close();
-      }
-    };
-  });
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        let released = false;
+        function release() {
+          released = true;
+          db.close();
+          if (connection === db) connection = undefined;
+        }
+        db.onversionchange = db.onclose = release;
+        function accept(value: string) {
+          if (released || blocked) return conflict();
+          version = value;
+          connection = db;
+          resolve(db);
+        }
+        function conflict() {
+          release();
+          reject(Error('Body family changed in another session'));
+        }
+        if (upgrade) {
+          // Two requests can target the same version. Only the one whose
+          // upgrade actually ran has permission to publish.
+          if (reserved) accept(reserved);
+          else conflict();
+          return;
+        }
+        const read = db.transaction('mutex').objectStore('mutex').get(0);
+        read.onerror = conflict;
+        read.onsuccess = () => {
+          const current = read.result ?? '';
+          if (version === undefined || current === version) accept(current);
+          else conflict();
+        };
+      };
+    });
+  }
+
+  function active() {
+    if (version === undefined) throw Error('Cannot verify family version');
+    return connection ?? connect();
+  }
+
+  return {
+    open: () => connect(),
+    async reserve() {
+      const db = await active();
+      db.close();
+      connection = undefined;
+      await connect(db.version + 1);
+    },
+    async edit() {
+      const db = await active();
+      const tx = db.transaction('mutex', 'readwrite');
+      const next = nonce();
+      tx.objectStore('mutex').put(next, 0);
+      tx.commit?.();
+      // Keep this edit and subsequent keystrokes in microtasks. Closing the
+      // connection drains all these writes before an upgrade can proceed.
+      // If the token fails to commit, the upgrade sees a mismatch and fails
+      // closed. The actual localStorage write still reports its own errors.
+      version = next;
+    },
+  };
 }
 
 // Serialize member transitions across supported tabs. Normal writes use the
@@ -110,16 +174,14 @@ export function createFamilyStore(storage: Storage) {
   let old: string | null = null;
   let legacy: string | null = null;
 
-  let version: string | undefined;
+  const writer = typeof document !== 'undefined' ? browserWriter() : null;
 
   async function reserveChange() {
     await check();
-    if (typeof document === 'undefined') return;
-    if (version === undefined) throw Error('Cannot verify family version');
-    // Keep our committed token even if the subsequent local write fails,
-    // so the same writer can retry without letting stale tabs join in.
-    version = await browserVersion(version);
-    await check();
+    if (writer) {
+      await writer.reserve();
+      await check();
+    }
   }
 
   async function check() {
@@ -159,8 +221,8 @@ export function createFamilyStore(storage: Storage) {
 
   async function open() {
     // If the coordinator store is unavailable we can still open the current
-    // profile, but cannot safely publish a different member order.
-    if (typeof document !== 'undefined') version = await browserVersion().catch(() => undefined);
+    // profile, but cannot safely publish any changes.
+    await writer?.open().catch(() => {});
     rows = await index(storage);
     if (
       rows.some((r, i) => i > 0 && (r.name === null || rows[i - 1].order === r.order)) ||
@@ -191,18 +253,19 @@ export function createFamilyStore(storage: Storage) {
     return id;
   }
 
-  function save(snapshot: Snapshot) {
+  async function save(snapshot: Snapshot) {
     if (pending && rows[0]?.id !== pending) {
       return exclusive(async () => {
         await reserveChange();
         await write(snapshot);
       });
     }
+    await check();
+    await writer?.edit();
     return write(snapshot);
   }
 
   async function write(snapshot: Snapshot) {
-    await check();
     await current.save(snapshot);
     if (snapshot.data) {
       pending = null;
