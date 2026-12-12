@@ -41,6 +41,8 @@ import FoodScreen from '../food/FoodScreen';
 import type { Meal } from '../food/model';
 import ProfileScreen, { DeleteData } from '../screens/ProfileScreen';
 import SetupScreen from '../screens/SetupScreen';
+import ProfileReceiptCard from '../screens/ProfileReceiptCard';
+import type { ProfileReceipt } from '../screens/profileReceipt';
 import TodayScreen from '../screens/TodayScreen';
 
 const tabs = [
@@ -149,7 +151,13 @@ function Main({
   route,
   navigation,
   origin,
-}: NativeStackScreenProps<Routes, 'Main'> & { origin: React.MutableRefObject<PressOrigin> }) {
+  receipt,
+  dismissReceipt,
+}: NativeStackScreenProps<Routes, 'Main'> & {
+  origin: React.MutableRefObject<PressOrigin>;
+  receipt: ProfileReceipt | null;
+  dismissReceipt: () => void;
+}) {
   const { active } = React.useContext(Motion);
   const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
@@ -206,6 +214,7 @@ function Main({
   }, [notice]);
   function pick(t: Tab, d = today(), m: Mode = 'week', item?: Meal) {
     top();
+    dismissReceipt();
     setTab(t);
     setMode(m);
     setMeal(item);
@@ -232,8 +241,11 @@ function Main({
     return () => handle.remove();
   });
   useEffect(() => {
-    if (blocked) top();
-  }, [blocked]);
+    if (blocked) {
+      top();
+      dismissReceipt();
+    }
+  }, [blocked, dismissReceipt]);
   const nav = <Nav tab={tab} pick={(t) => pick(t)} setup={setup} side={side} />;
   const rest = getSession(profile, training, date).rest;
   const unavailable = blocked && tab !== '身体' && tab !== '我的';
@@ -345,6 +357,15 @@ function Main({
                   <X size={17} color={C.blue} />
                 </Tap>
               )}
+              {home &&
+                !demo &&
+                !blocked &&
+                !paused &&
+                receipt &&
+                receipt.date === date &&
+                date === today() && (
+                  <ProfileReceiptCard receipt={receipt} close={dismissReceipt} unsaved={unsaved} />
+                )}
               {paused && tab !== '我的' ? (
                 <Card>
                   <Title>已暂停使用健康档案</Title>
@@ -410,6 +431,8 @@ function Main({
 }
 export default function AppNavigator() {
   const origin = useRef<PressOrigin>(null);
+  const [receipt, setReceipt] = useState<ProfileReceipt | null>(null);
+  const dismissReceipt = React.useCallback(() => setReceipt(null), []);
   const { ready, failed, hydrate, legacy, draft, demo } = useBody();
   useEffect(() => {
     hydrate();
@@ -440,7 +463,7 @@ export default function AppNavigator() {
                   : '',
             }}
           >
-            {(props) => <Main {...props} origin={origin} />}
+            {(props) => <Main {...props} origin={origin} receipt={receipt} dismissReceipt={dismissReceipt} />}
           </Stack.Screen>
           <Stack.Screen
             name="Setup"
@@ -455,9 +478,10 @@ export default function AppNavigator() {
                 {(close) => (
                   <SetupScreen
                     close={close}
-                    finish={(notice) =>
-                      navigation.reset({ index: 0, routes: [{ name: 'Main', params: { notice } }] })
-                    }
+                    finish={(result) => {
+                      setReceipt(result);
+                      navigation.reset({ index: 0, routes: [{ name: 'Main', params: { notice: '' } }] });
+                    }}
                   />
                 )}
               </OriginPage>

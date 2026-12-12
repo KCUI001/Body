@@ -14,7 +14,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../ui';
 import { Profile } from '../types';
 import { defaultProfile, draftFor, useBody, Draft } from '../store/body';
-import { diets, goals, steps, targetsFor, profileRisk } from '../utils/calculations';
+import { diets, goals, steps } from '../utils/calculations';
+import { today } from '../utils/date';
+import { profileReceipt, type ProfileReceipt } from './profileReceipt';
 import { areas } from '../metrics/model';
 import { warnings } from '../utils/safety';
 import { Brand } from '../components/Brand';
@@ -69,9 +71,10 @@ export default function SetupScreen({
   finish,
 }: {
   close: () => void;
-  finish: (message: string) => void;
+  finish: (receipt: ProfileReceipt | null) => void;
 }) {
-  const { draft, demo, profile, patch, activate, legacy, unsaved, risk, metrics } = useBody();
+  const { draft, demo, profile, patch, activate, legacy, unsaved, metrics } = useBody();
+  const finishing = React.useRef(false);
   const [consent, setConsent] = useState(!demo || (!!draft && !legacy));
   const [error, setError] = useState('');
   const { width, fontScale } = useWindowDimensions();
@@ -125,24 +128,12 @@ export default function SetupScreen({
       pane.current?.scrollTo({ y: 0, animated: false });
       return;
     }
-    const before = targetsFor(profile, false),
-      after = targetsFor(nextP, false);
-    const diff = after && before ? after.kcal - before.kcal : 0;
-    const changed =
-      profile.goal !== nextP.goal ||
-      profile.days !== nextP.days ||
-      profile.equipment !== nextP.equipment ||
-      profile.minutes !== nextP.minutes ||
-      profile.restrictions.join() !== nextP.restrictions.join();
+    if (finishing.current) return;
+    finishing.current = true;
+    const before = useBody.getState();
     activate(nextP);
-    finish(
-      risk || profileRisk(nextP)
-        ? '档案已保存。请先查看安全提示。'
-        : demo
-          ? '已生成本周计划，可在「训练」查看。'
-          : (changed ? '已更新训练安排。' : '档案已保存。') +
-            (diff ? '训练日目标' + (diff > 0 ? '增加' : '减少') + Math.abs(diff) + ' 千卡。' : ''),
-    );
+    // Activation can retain restrictions from recovery records or replace the demo entirely.
+    finish(profileReceipt(before, useBody.getState(), today()));
   }
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
@@ -167,7 +158,7 @@ export default function SetupScreen({
                   <Title style={{ fontSize: 23, flex: 1 }}>{legacy ? '核对旧版档案' : '建立我的档案'}</Title>
                 </View>
                 <Text style={s.copy}>
-                  身体数据、健康限制和饮食偏好用于安排训练和估算营养目标。
+                  身体数据、训练条件、健康限制和饮食偏好用于安排训练和估算营养目标。场地可选填，仅供自己记录。
                   {legacy ? '可先核对旧版资料。' : '示例记录不会带入。'}
                 </Text>
                 <View style={{ gap: 8, backgroundColor: C.bg, padding: 14, borderRadius: 14 }}>
@@ -266,9 +257,18 @@ export default function SetupScreen({
                       value={p.experience}
                       onPick={(experience) => edit({ experience })}
                     />
-                    <Text style={s.label}>场地和器械</Text>
+                    <Text style={s.label}>训练场地（选填）</Text>
+                    <Choices
+                      values={['居家', '户外', '健身房', '不固定', ''] as const}
+                      labels={{ '': '不填写' }}
+                      value={p.venue ?? ''}
+                      onPick={(venue) => edit({ venue: venue || undefined })}
+                    />
+                    <Text style={s.label}>可用器械</Text>
+                    <Hint>场地只做记录，请按实际能用的器械选择。</Hint>
                     <Choices
                       values={['徒手', '哑铃', '健身房'] as const}
+                      labels={{ 健身房: '健身房器械' }}
                       value={p.equipment}
                       onPick={(equipment) => edit({ equipment })}
                     />
