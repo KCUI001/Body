@@ -4,24 +4,36 @@
 
 ## 版本与范围
 
-从 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa` 到业务提交 `93fb10114e78e360af5326279a390ef1c35265b6`。三条 Orca 子线从 `808b76976d7e370cdf0016f469f51cacfd2eba6a` 开始，建档 `dffae23`、今日 `4e3adf4`、存储 `18466fe`，均已本地提交并交权。接续卡与本记录随后单独提交。审核时用 `git diff --name-status 6dc2948 HEAD` 及 `git diff 6dc2948 HEAD` 核对交审版本的全部 27 个文件，包括新增文件。交接单自 `808b769` 起未变。
+从 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa` 到业务提交 `0899fdd94fd758e00c8c2c2030739f40fd555998`。三条 Orca 子线从 `808b76976d7e370cdf0016f469f51cacfd2eba6a` 开始，建档 `dffae23`、今日 `4e3adf4`、存储 `18466fe`，均已本地提交并交权。存储工作区补交 `a36e6d7`、`e8c1104`，集成区补上错误提示与交互回归 `ffc36c3`。接续卡与本记录随后单独提交。审核时用 `git diff --name-status 6dc2948 HEAD` 及 `git diff 6dc2948 HEAD` 核对交审版本的全部 28 个文件，包括新增文件。交接单自 `808b769` 起未变。
 
 - 引导与导航见 `src/navigation/{AppNavigator,FirstSetup,MemberPicker}.tsx` 和 `src/screens/{WelcomeScreen,SetupScreen,ProfileScreen,TodayScreen}.tsx`。使用本机是否已有个人档案判断首次使用。入口、同意、续填、成员切换与单人删除均通过真实界面操作。
 - 本机存储见 `src/store/{body,family,local}.ts`。首人沿用原键，其他成员按独立 ID 使用各自的记录和分片。按最近选中的成员恢复。换人重建导航，避免把旧成员的临时页面、反馈和回调带到下一人。没有新增权限、账号、同步、密码或训练与营养规则。
-- 新增 `tests/family-storage.test.cjs`、`tests/family.spec.cjs` 与共享示例入口 `tests/preview.cjs`。适配 `app`、`storage`、`food-library`、`motion` 及 `p0-{coach,daily,metrics,privacy,profile,rollover}` 的 Web 用例。原主图加载检查改为训练日与休息日无大图、首屏课程、动作入口和余量检查。文档为根目录 README、PLAN 及本任务交接和实测记录。
+- 新增 `tests/family-integrity.spec.cjs`、`tests/family-storage.test.cjs`、`tests/family.spec.cjs` 与共享示例入口 `tests/preview.cjs`。适配 `app`、`storage`、`food-library`、`motion` 及 `p0-{coach,daily,metrics,privacy,profile,rollover}` 的 Web 用例。原主图加载检查改为训练日与休息日无大图、首屏课程、动作入口和余量检查。文档为根目录 README、PLAN 及本任务交接和实测记录。
 
 ## 集成验证
 
 | 本地操作 | 干净工作树 body-family-review | 父工作区 Body |
 | --- | --- | --- |
 | 依赖 | `npm.cmd ci --offline --no-audit --no-fund` 成功 | 沿用原依赖 |
-| `npm.cmd run check` | 版本、类型及 76/76 项单测通过 | 版本、类型及 79/79 项单测通过 |
+| `npm.cmd run check` | 版本、类型及 78/78 项单测通过 | 版本、类型及 81/81 项单测通过 |
 | `npm.cmd run build:web -- --max-workers 2` | 成功 | 成功 |
-| `npm.cmd run test:web -- --workers 3` | 18084 端口 Chrome 52/52 | 额外指定 `--config .expo/family.cjs`，18260 端口 Chrome 52/52 |
-| `expo.cmd export -p android -p ios --output-dir .expo/family-native --max-workers 2` | Android、iOS 各一份 | Android、iOS 各一份 |
-| `git diff --check 6dc2948..93fb101` | 同一提交 | 无报错 |
+| `npm.cmd run test:web -- --workers 3` | 18084 端口 Chrome 61/61 | 额外指定 `--config .expo/family.cjs`，18260 端口 Chrome 61/61 |
+| `expo.cmd export -p android -p ios --output-dir .expo/family-fixed-native --max-workers 2` | Android、iOS 各一份 | Android、iOS 各一份 |
+| `git diff --check 6dc2948..0899fdd` | 同一提交 | 无报错 |
 
-使用项目内 `node_modules/.bin` 的 Expo，设置 `EXPO_OFFLINE=1`。日志在各区的 `.expo/family-{check,build,test,native}.log`，忽略生成物。干净工作树按仓库版本 0.2.0 验证，父区含此前未提交的 Android 0.2.1 改动与 3 项升级测试。已逐行对照原改动，未带入本次提交。仅使用虚构资料。
+使用项目内 `node_modules/.bin` 的 Expo，设置 `EXPO_OFFLINE=1`。日志在各区的 `.expo/family-fixed-{check,build,test,native}.log`，忽略生成物。干净工作树按仓库版本 0.2.0 验证，父区含此前未提交的 Android 0.2.1 改动与 3 项升级测试。已逐行对照原改动，未带入本次提交。仅使用虚构资料。
+
+## 返修与复现
+
+用户已明确要求修复首审的两项阻断，补回归并交回原审核窗复核。最初交审版本 `f67ab9d` 的阻断记录在 `5a14530`。未改变原交接单或产品规格。
+
+**两窗同时添加。** 以虚构资料在 Chrome 两个窗口打开同一位成员，分别点「添加家人」，对齐时刻点「同意并继续」。原版连续 5 轮都写出两份同序号草稿，刷新无法进入。首次修复后再对齐点击，6 轮中仍有 1 轮失败。无 Web Locks 时，同时切换两位成员也会写出相同序号。新增家人第一次写入、切换成员、放弃已保存的草稿和删除档案前，浏览器会在同一个 IndexedDB 事务内比对并更新版本号。事务只保存一个随机值，成员资料仍沿用原本机存储。即使窗口暂时读到旧的成员列表，也不能再用旧版本写入相同序号。若无法访问 IndexedDB，仍可读取已有档案，涉及成员顺序的变更会被阻止。发生版本冲突时重新打开页面，以已保存的资料为准。
+
+**切换损坏档案。** 在甲、乙两档中移除甲的 `data.profile.restrictions`，原版将甲设为默认成员，导致重开失败。现在对档案、草稿与解码后的记录做结构校验，校验通过后才切换或删除当前档案。重走切换后显示仍在使用乙，原始存储逐键未变，刷新仍在乙。
+
+**保存与恢复。** 刻意让新增家人的第一步和最后一步写入失败，提示保存重试，不能跳过或继续。重试成功后完成建档，重开可查到原忌口。存储已满时可明确放弃本次未保存草稿。若另一页已经成功保存，冲突页的重试或放弃不会覆盖它。320 × 568 像素实测可见提示、重试和当前成员。
+
+**集成区加测。** 对齐两个窗口的点击时刻，分别在正常 Chrome 和模拟无 Web Locks 的 Chrome 中各跑 20 轮新增，每轮只写出一份草稿，原成员内容不变，两页刷新均能续填。再按各 8 轮交替执行「切换与添加」「切换与切换」，16 轮均无重复序号，重开正常。模拟禁用 IndexedDB，旧档仍能打开，切换失败不写入。加测日志见 `.expo/family-final-{locks,fallback}-integrity.log` 与 `.expo/family-final-orders-{locks,fallback}.log`。入库的 `tests/family-integrity.spec.cjs` 还覆盖同刻切换与删除、另一页仍只读取到旧列表、写入失败后重试及刷新。
 
 ## 重点路径
 
@@ -32,4 +44,4 @@
 
 ## 边界
 
-共用设备上的人可以互相切换查看档案，按成员分开记录不提供访问密码。不同设备或浏览器来源不互通。未使用原生真机验证安装升级、系统大字号与后台恢复，未做正式版双工作区验收、医疗或营养专业审核。未合并 main、推送、发布、云测或改写远端文档。
+已在旧版本产生的重复草稿保留原样，不自动合并或删除。共用设备上的人可以互相切换查看档案，按成员分开记录不提供访问密码。不同设备或浏览器来源不互通。未使用原生真机验证安装升级、系统大字号与后台恢复，未做正式版双工作区验收、医疗或营养专业审核。未合并 main、推送、发布、云测或改写远端文档。
