@@ -46,6 +46,35 @@ export function DeleteData({ done }: { done: () => void }) {
     </Tap>
   );
 }
+function SystemAccess() {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <Tap
+        accessibilityLabel="查看系统权限"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={[between, { gap: 8, minHeight: 44 }]}
+      >
+        <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>系统权限</Text>
+        <Hint>均未接入</Hint>
+        <ChevronRight
+          size={18}
+          color={C.muted}
+          style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}
+        />
+      </Tap>
+      {open && (
+        <>
+          <Hint>系统健康数据　不读取设备数据，身体测量需手动记录。</Hint>
+          <Hint>相机　不调用相机，记餐可搜索或自定义食物。</Hint>
+          <Hint>通知　不发送系统通知，教练提醒只在应用内显示。</Hint>
+        </>
+      )}
+    </View>
+  );
+}
+
 export default function ProfileScreen({ setup, done }: { setup: () => void; done: () => void }) {
   const { profile: p, demo, draft, blocked, hidden, paused, patch } = useBody();
   const [details, expand] = useState(false);
@@ -119,9 +148,23 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
                 <Hint>身体质量指数 BMI　{calculateBMI(p.height, p.weight)}</Hint>
               )}
               {targets && rest ? (
-                <Text style={{ color: C.ink, fontSize: 16, lineHeight: 24 }}>
-                  训练日 {targets.kcal} 千卡　休息日 {rest.kcal} 千卡
-                </Text>
+                <>
+                  {(
+                    [
+                      ['训练日', targets],
+                      ['休息日', rest],
+                    ] as const
+                  ).map(([label, values]) => (
+                    <View key={label} style={{ gap: 2 }}>
+                      <Text style={{ color: C.ink, fontSize: 16, fontWeight: '600' }}>
+                        {label} {values.kcal} 千卡
+                      </Text>
+                      <Hint>
+                        蛋白质 {values.protein} 克　脂肪 {values.fat} 克　碳水 {values.carbs} 克
+                      </Hint>
+                    </View>
+                  ))}
+                </>
               ) : (
                 <Hint>资料不全、跳过健康限制或不适合通用估算时，只记录摄入量。个性化目标请咨询营养师。</Hint>
               )}
@@ -147,21 +190,26 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
           <ShieldCheck size={22} color={C.blue} />
           <Title style={{ flex: 1 }}>隐私与数据</Title>
         </View>
-        <Hint>
-          仅存本机，未单独加密，无云备份。清除应用或浏览器数据会丢失记录。不读取相机、系统健康数据或通知。
-        </Hint>
+        <Hint>仅存本机，未单独加密，无云备份。清除应用或浏览器数据会丢失记录。</Hint>
         {!demo && (
-          <View style={[between, { gap: 10 }]}>
-            <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>使用本机健康档案</Text>
-            <Switch
-              accessibilityLabel="使用本机健康档案"
-              trackColor={{ true: C.blue }}
-              value={!paused}
-              onValueChange={(v) => patch({ paused: !v })}
-            />
+          <View style={{ gap: 6 }}>
+            <View style={[between, { gap: 10 }]}>
+              <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>使用本机健康档案</Text>
+              <Switch
+                accessibilityLabel="使用本机健康档案"
+                trackColor={{ true: C.blue }}
+                value={!paused}
+                onValueChange={(v) => patch({ paused: !v })}
+              />
+            </View>
+            <Hint>
+              {paused
+                ? '计划、记录和教练已暂停。原数据保留，仍可导出或删除。'
+                : '关闭后暂停计划、记录和教练，保留本机数据。'}
+            </Hint>
           </View>
         )}
-        {paused && <Hint>计划、记录和教练已暂停。原数据保留，可随时开启。</Hint>}
+        <SystemAccess />
         {(!demo || draft) && (
           <>
             <Tap
