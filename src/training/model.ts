@@ -1,4 +1,5 @@
 import type { Area, Profile } from '../types';
+import { addDays } from '../utils/date';
 import { availablePair, type Pattern } from './library';
 
 export type Exercise = {
@@ -86,13 +87,12 @@ function planKey(p: Profile) {
 }
 
 function lastLog(data: TrainingData, date: string, key: string) {
-  const previous = Object.keys(data.logs)
-    .filter((d) => d < date && (data.logs[d].sets.length || data.logs[d].status !== 'active'))
-    .sort()
-    .pop();
-  if (!previous || dayGap(previous, date) > 14) return;
-  const log = data.logs[previous];
-  if (log.planKey === key && log.status === 'finished') return log;
+  // Only the most recent qualifying entry in the last two weeks can affect a plan.
+  for (let offset = 1; offset <= 14; offset++) {
+    const log = data.logs[addDays(date, -offset)];
+    if (!log || (log.status === 'active' && !log.sets.length)) continue;
+    return log.planKey === key && log.status === 'finished' ? log : undefined;
+  }
 }
 
 function movements(p: Profile, day: number): { title: string; order: Pattern[] } {

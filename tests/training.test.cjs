@@ -191,6 +191,17 @@ test('两次才调整，撤销后不再反复加量，不跨计划或长时间�
   assert.equal(train(reverted, 4, '轻松').logs[nextDay].adjustment.delta, 0);
 });
 
+test('只参考前 14 天，略过空进度，但不跨过已中止的记录', () => {
+  const recent = train(train(emptyTraining, 0, '轻松'), 2, '轻松');
+  const day = addDays(date, 16);
+  assert.equal(currentExercise(profile, recent, day).reps, 9);
+  const blank = replaceCurrent(profile, recent, addDays(date, 14));
+  assert.equal(currentExercise(profile, blank, day).reps, 9);
+  const stopped = stopTraining(profile, blank, addDays(date, 14));
+  assert.equal(currentExercise(profile, stopped, day).reps, 8);
+  assert.equal(currentExercise(profile, recent, addDays(date, 18)).reps, 8);
+});
+
 test('高疲劳、未完成和普通反馈各有对应的下次计划', () => {
   const first = train(emptyTraining, 0, '很累');
   const reduced = train(first, 2, '很累');
