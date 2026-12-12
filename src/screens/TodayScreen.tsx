@@ -17,6 +17,7 @@ import {
 } from 'lucide-react-native';
 import { getSession } from '../training/model';
 import { Meal, meals, totals } from '../food/model';
+import { mealDisplay, nutrients } from '../food/nutritionDisplay';
 import { Bowl } from '../components/Bowl';
 import { useBody, Habit } from '../store/body';
 import { addDays, localDate, today, weekOf, dateLabel } from '../utils/date';
@@ -46,7 +47,7 @@ function useLayout() {
 }
 function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
   const { training, profile } = useBody();
-  const { small, tiny } = useLayout();
+  const { small, tiny, enlarged } = useLayout();
   const t = getSession(profile, training, date);
   const now = date === today();
   const ended = t.completed || t.stopped;
@@ -77,22 +78,22 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
           gap: small ? 14 : 22,
         }}
       >
-        <View style={{ gap: 11, width: '67%' }}>
+        <View style={{ gap: 11, width: enlarged ? '80%' : tiny ? '74%' : '67%' }}>
           {ended && <Text style={s.white}>{t.completed ? '训练已结束' : '训练已停止'}</Text>}
           <Text style={{ color: 'white', fontWeight: '800', fontSize: tiny ? 22 : small ? 25 : 34 }}>
             {t.title}
           </Text>
           {t.rest ? (
-            t.title !== '休息日' && <Text style={s.white}>{t.note}</Text>
+            <Text style={s.white}>{t.title === '休息日' ? '给身体一点恢复时间。' : t.note}</Text>
           ) : (
             <View style={[row, { gap: small ? 10 : 18, flexWrap: 'wrap' }]}>
               {!ended && (
-                <View style={[row, { gap: 5 }]}>
+                <View style={[row, { gap: 5, maxWidth: '100%' }]}>
                   <Clock3 size={17} color="#fff" />
                   <Text style={s.white}>{t.minutes} 分钟</Text>
                 </View>
               )}
-              <View style={[row, { gap: 5 }]}>
+              <View style={[row, { gap: 5, maxWidth: '100%' }]}>
                 <Layers size={16} color="#fff" />
                 <Text style={s.white}>
                   {t.started ? t.done + ' / ' + t.total + ' 组' : t.exercises.length + ' 个动作'}
@@ -116,34 +117,72 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
           onPress={() => train(!t.rest)}
         >
           {now && !t.rest && !ended && <Play size={16} color={C.blue} fill={C.blue} />}
-          <Text style={{ color: C.blue, fontSize: 16, fontWeight: '700' }}>{label}</Text>
+          <Text style={{ color: C.blue, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>{label}</Text>
         </Tap>
       </View>
     </ImageBackground>
   );
 }
-const macros = [
-  ['protein', '蛋白质', '#3A6CF7'],
-  ['carbs', '碳水', '#F5A443'],
-  ['fat', '脂肪', '#20B599'],
-] as const;
 function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) {
-  const { food, profile, training } = useBody();
+  const { food, profile, training, demo } = useBody();
   const { small, tiny, enlarged } = useLayout();
+  const missingFields = demo ? [] : missing(profile);
+  const future = date > today();
   const eaten = totals(food, date);
   const target = targetsFor(profile, getSession(profile, training, date).rest);
   const remaining = target ? target.kcal - eaten.kcal : null;
-  const size = tiny ? 108 : small ? 126 : 150;
-  const showRing = !!target && !enlarged && eaten.kcal < 10000;
+  const size = tiny ? 118 : small ? 126 : 150;
+  const stackMeals = enlarged || eaten.kcal >= 10000;
+  const showRing = !!target && !stackMeals;
   const progress = target ? Math.min(1, eaten.kcal / target.kcal) : 0;
+  const compactMeal = small && !stackMeals;
   return (
     <Card
-      style={{ padding: small ? 17 : 24, gap: small ? 16 : 21, flexGrow: 1, justifyContent: 'space-between' }}
+      style={{
+        padding: tiny ? 14 : small ? 17 : 24,
+        gap: small ? 14 : 21,
+        flexGrow: 1,
+        justifyContent: 'space-between',
+      }}
     >
-      <View style={[between, s.wrap]}>
-        <Title>{date === today() ? '今日营养' : '营养记录'}</Title>
-        <Link label="饮食详情" arrow onPress={() => eat()} />
+      <View style={{ gap: 6 }}>
+        <View style={[between, s.wrap]}>
+          <Title>{date === today() ? '今日营养' : '营养记录'}</Title>
+          <Link label="饮食详情" arrow onPress={() => eat()} />
+        </View>
+        {target && remaining !== null ? (
+          <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
+            <Hint>
+              目标{' '}
+              <Text style={[s.num, { fontSize: tiny ? 17 : 19 }]}>{target.kcal.toLocaleString('en-US')}</Text>{' '}
+              千卡
+            </Hint>
+            <Hint>
+              {remaining < 0 ? '超出' : '还可摄入'}{' '}
+              <Text style={[s.num, { color: C.blue }]}>{Math.abs(remaining).toLocaleString('en-US')}</Text>{' '}
+              千卡
+            </Hint>
+          </View>
+        ) : (
+          <Hint>暂不估算营养目标，仍可记餐。</Hint>
+        )}
       </View>
+      {missingFields.length > 0 ? (
+        <Tap onPress={setup} style={{ gap: 5, minHeight: 48 }}>
+          <View style={[between, s.wrap]}>
+            <Text style={{ color: C.ink, fontSize: 15, fontWeight: '600' }}>
+              档案待补充 · 已填 {completeness(profile)}%
+            </Text>
+            <View style={[row, { gap: 4 }]}>
+              <Text style={{ color: C.blue, fontSize: 15, fontWeight: '600' }}>去补填</Text>
+              <ArrowRight color={C.blue} size={17} />
+            </View>
+          </View>
+          <Hint>{missingFields.join('、')}</Hint>
+        </Tap>
+      ) : (
+        !target && <Link label="核对档案" arrow onPress={setup} />
+      )}
       <View style={[showRing && row, { gap: !showRing || tiny ? 12 : small ? 21 : 36 }]}>
         <View
           style={
@@ -178,11 +217,11 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
           <Text style={s.unit}>千卡</Text>
         </View>
         <View style={{ flex: showRing ? 1 : undefined, gap: small ? 12 : 17 }}>
-          {macros.map(([key, name, color]) => (
+          {nutrients.map(([key, name, color]) => (
             <View key={key} style={{ gap: 7 }}>
-              <View style={[between, { flexWrap: 'wrap' }]}>
+              <View style={[between, { flexWrap: 'wrap', columnGap: 6 }]}>
                 <Text style={{ fontSize: 15, color: C.ink, fontWeight: '600' }}>{name}</Text>
-                <Text style={{ fontSize: 15, color: C.muted }}>{Math.round(eaten[key])} g</Text>
+                <Text style={{ fontSize: 15, color: C.muted }}>{eaten[key]} 克</Text>
               </View>
               {target && (
                 <View style={{ height: 7, borderRadius: 6, backgroundColor: C.bg }}>
@@ -200,60 +239,69 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
           ))}
         </View>
       </View>
-      {target && remaining !== null ? (
-        <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
-          <Hint>
-            目标 <Text style={s.num}>{target.kcal.toLocaleString('en-US')}</Text> 千卡
-          </Hint>
-          <Hint>
-            {remaining < 0 ? '超出' : '还可摄入'}{' '}
-            <Text style={[s.num, { color: C.blue }]}>{Math.abs(remaining).toLocaleString('en-US')}</Text> 千卡
-          </Hint>
+      <View style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, gap: 10 }}>
+        <View style={[between, s.wrap]}>
+          <Text style={{ color: C.ink, fontWeight: '600', fontSize: 15 }}>三餐热量</Text>
+          <Text style={s.unit}>
+            {future
+              ? target
+                ? '目标（千卡）'
+                : '暂无目标'
+              : target
+                ? '已记 / 目标（千卡）'
+                : '已记（千卡）'}
+          </Text>
         </View>
-      ) : (
-        <Link label="查看营养目标估算条件" arrow onPress={setup} />
-      )}
-      <View
-        style={[
-          between,
-          {
-            alignItems: small || enlarged ? 'flex-start' : 'center',
-            borderTopWidth: 1,
-            borderTopColor: C.line,
-            paddingTop: small ? 14 : 21,
-            gap: 8,
-          },
-        ]}
-      >
-        {meals.slice(0, 3).map((meal) => {
-          const logged = !!food.log[date]?.[meal]?.length;
-          const kcal = totals(food, date, meal).kcal;
-          return (
-            <Tap
-              key={meal}
-              accessibilityLabel={'记录' + meal}
-              onPress={() => eat(date > today() ? undefined : meal)}
-              style={{
-                flex: 1,
-                gap: small ? 5 : 10,
-                alignItems: 'center',
-                flexDirection: small || enlarged ? 'column' : 'row',
-                justifyContent: 'center',
-              }}
-            >
-              <Bowl meal={meal} size={small ? 40 : 48} />
-              <View
-                style={{ gap: 4, alignItems: small || enlarged ? 'center' : 'flex-start', maxWidth: '100%' }}
+        <View style={{ flexDirection: stackMeals ? 'column' : 'row', gap: 8 }}>
+          {meals.slice(0, 3).map((meal) => {
+            const { kcal, target: budget, amount } = mealDisplay(meal, food.log[date]?.[meal] ?? [], target);
+            const value = future ? budget : (amount ?? '未记录');
+            return (
+              <Tap
+                key={meal}
+                accessibilityLabel={(future ? '查看' : '记录') + meal}
+                accessibilityHint={[
+                  !future && (kcal === null ? '未记录' : '已记 ' + kcal + ' 千卡'),
+                  budget !== null && '目标 ' + budget + ' 千卡',
+                ]
+                  .filter(Boolean)
+                  .join('，')}
+                onPress={() => eat(date > today() ? undefined : meal)}
+                style={{
+                  flex: stackMeals ? undefined : 1,
+                  minHeight: 48,
+                  gap: compactMeal ? 5 : 10,
+                  alignItems: 'center',
+                  flexDirection: compactMeal ? 'column' : 'row',
+                  justifyContent: stackMeals ? 'flex-start' : 'center',
+                }}
               >
-                <View style={{ ...row, gap: 4 }}>
-                  <Text style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>{meal}</Text>
-                  {!logged && date <= today() && <Plus color={C.blue} size={15} />}
+                <Bowl meal={meal} size={small ? 40 : 48} />
+                <View
+                  style={[
+                    {
+                      gap: 4,
+                      alignItems: compactMeal ? 'center' : 'flex-start',
+                      maxWidth: '100%',
+                      flexShrink: 1,
+                    },
+                    stackMeals && { ...between, flex: 1, flexWrap: 'wrap' },
+                  ]}
+                >
+                  <View style={{ ...row, gap: 4 }}>
+                    <Text style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>{meal}</Text>
+                    {kcal === null && !future && <Plus color={C.blue} size={15} />}
+                  </View>
+                  {value !== null && (
+                    <Text style={[s.unit, { textAlign: 'center', fontVariant: ['tabular-nums'] }]}>
+                      {value}
+                    </Text>
+                  )}
                 </View>
-                {logged && <Text style={[s.unit, { textAlign: 'center' }]}>{kcal} 千卡</Text>}
-              </View>
-            </Tap>
-          );
-        })}
+              </Tap>
+            );
+          })}
+        </View>
       </View>
     </Card>
   );
@@ -449,25 +497,14 @@ function Reminder({ date }: { date: string }) {
   );
 }
 export default function TodayScreen(props: Props) {
-  const { date, setup } = props;
-  const { demo, profile } = useBody();
+  const { date } = props;
   const { wide } = useLayout();
   const gaps = wide ? 22 : 16;
-  const prompt = !demo && missing(profile).length > 0 && (
-    <Tap
-      onPress={setup}
-      style={[between, { backgroundColor: 'white', padding: 16, borderRadius: 16, gap: 8 }]}
-    >
-      <Hint style={{ flex: 1 }}>通用设置 · 档案待补充（已填 {completeness(profile)}%）</Hint>
-      <ArrowRight color={C.blue} size={18} />
-    </Tap>
-  );
   if (!wide)
     return (
       <View style={{ gap: gaps }}>
         <Training {...props} />
         <Nutrition {...props} />
-        {prompt}
         <Week {...props} />
         <Habits date={date} />
         <Reminder date={date} />
@@ -475,7 +512,6 @@ export default function TodayScreen(props: Props) {
     );
   return (
     <View style={{ gap: gaps }}>
-      {prompt}
       <View style={{ flexDirection: 'row', gap: gaps }}>
         <View style={{ flex: 1.58, gap: gaps }}>
           <Training {...props} />
@@ -493,7 +529,7 @@ export default function TodayScreen(props: Props) {
 const s = StyleSheet.create({
   unit: { fontSize: 14, color: C.muted },
   wrap: { flexWrap: 'wrap', gap: 6 },
-  white: { fontSize: 16, fontWeight: '500', color: 'white' },
+  white: { fontSize: 16, fontWeight: '500', color: 'white', flexShrink: 1 },
   num: { ...figures, fontSize: 16 },
   chevron: {
     width: 30,

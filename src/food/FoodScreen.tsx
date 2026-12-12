@@ -12,10 +12,12 @@ import {
 } from 'lucide-react-native';
 import { useBody } from '../store/body';
 import { addDays, today } from '../utils/date';
+import { targetsFor } from '../utils/calculations';
 import { Bowl } from '../components/Bowl';
 import { between, Button, Card, C, figures, fieldStyle, Hint, Link, row, Tap } from '../ui';
 import type { Macros } from '../types';
-import { conflict, meals, searchFoods, summary, totals, type Order, type Meal } from './model';
+import { conflict, meals, searchFoods, totals, type Order, type Meal } from './model';
+import { mealDisplay, nutrients } from './nutritionDisplay';
 import { PortionSheet, type Selection } from './PortionSheet';
 
 type Props = {
@@ -27,26 +29,44 @@ type Props = {
   onDate: (date: string) => void;
 };
 
-const nutrients = [
-  ['protein', '蛋白质', '#3A6CF7'],
-  ['carbs', '碳水', '#F5A443'],
-  ['fat', '脂肪', '#20B599'],
-] as const;
-
 const orders: Order[] = ['常用', '热量低', '蛋白质高', '自定义'];
+
+function TargetDetails({ targets, rest }: { targets: Macros; rest: boolean }) {
+  const profile = useBody((s) => s.profile);
+  const other = targetsFor(profile, !rest);
+  if (!other) return null;
+  const training = rest ? other : targets;
+  const recovery = rest ? targets : other;
+  return (
+    <>
+      <Text style={s.heading}>训练日和休息日的目标</Text>
+      <Hint>
+        训练日 {training.kcal} 千卡 · 碳水 {training.carbs} 克
+      </Hint>
+      <Hint>
+        休息日 {recovery.kcal} 千卡 · 碳水 {recovery.carbs} 克
+      </Hint>
+      <Hint>
+        为了给训练提供能量，训练日多预留 {training.kcal - recovery.kcal} 千卡，折合{' '}
+        {training.carbs - recovery.carbs} 克碳水。蛋白质和脂肪目标不变。
+      </Hint>
+      <Hint>三餐按 3∶4∶3 分配热量，加餐也计入全天摄入。</Hint>
+    </>
+  );
+}
 
 function DailyBudget({ values, targets, rest }: Pick<Props, 'targets' | 'rest'> & { values: Macros }) {
   const [details, setDetails] = useState(false);
   const DetailArrow = details ? ChevronUp : ChevronDown;
-  const remaining = targets ? targets.kcal - values.kcal : 0;
+  const remaining = targets ? targets.kcal - values.kcal : null;
   return (
     <Card>
       <View>
-        <View style={[between, { gap: 8 }]}>
-          <Text style={[s.heading, { flex: 1 }]}>
-            {targets ? (remaining < 0 ? '超过参考值 ' : '还剩 ') : '已记录 '}
+        <View style={[between, { columnGap: 8, flexWrap: 'wrap' }]}>
+          <Text style={s.heading}>
+            {remaining === null ? '已记录 ' : remaining < 0 ? '超出 ' : '还剩 '}
             <Text style={[figures, { fontSize: 28 }]}>
-              {targets ? Math.abs(remaining) : values.kcal}
+              {remaining === null ? values.kcal : Math.abs(remaining)}
             </Text>{' '}
             千卡
           </Text>
@@ -60,43 +80,52 @@ function DailyBudget({ values, targets, rest }: Pick<Props, 'targets' | 'rest'> 
             <DetailArrow size={17} color={C.blue} />
           </Tap>
         </View>
-        {targets && (
+        {targets ? (
           <Hint>
             {rest ? '休息日' : '训练日'} · 已摄入 {values.kcal} / {targets.kcal} 千卡
           </Hint>
+        ) : (
+          <Hint>当前档案暂不估算营养目标。</Hint>
         )}
       </View>
       <View style={{ gap: 12 }}>
-        {nutrients.map(([key, label, color]) => (
-          <View key={key} style={{ gap: 6 }}>
-            <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
-              <Text style={s.name}>{label}</Text>
-              <Text style={s.amount}>
-                {values[key]}
-                {targets && ' / ' + targets[key]} 克
-                {details &&
-                  targets &&
-                  '　剩 ' + Number(Math.max(0, targets[key] - values[key]).toFixed(1)) + ' 克'}
-              </Text>
-            </View>
-            {targets && (
-              <View style={s.track}>
-                <View
-                  style={{
-                    backgroundColor: color,
-                    width: `${Math.min(100, (values[key] / Math.max(targets[key], 1)) * 100)}%`,
-                    height: 7,
-                  }}
-                />
+        {nutrients.map(([key, label, color]) => {
+          const difference = targets ? Number((targets[key] - values[key]).toFixed(1)) : null;
+          return (
+            <View key={key} style={{ gap: 6 }}>
+              <View style={[between, { alignItems: 'flex-start', gap: 6 }]}>
+                <Text style={s.name}>{label}</Text>
+                <View style={[row, { flex: 1, flexWrap: 'wrap', justifyContent: 'flex-end', columnGap: 8 }]}>
+                  <Text style={s.amount}>
+                    {values[key]}
+                    {targets && ' / ' + targets[key]} 克
+                  </Text>
+                  {difference !== null && (
+                    <Text style={[s.amount, { color: C.ink, minWidth: 88, textAlign: 'right' }]}>
+                      {difference < 0 ? '超出' : '还剩'} {Math.abs(difference)} 克
+                    </Text>
+                  )}
+                </View>
               </View>
-            )}
-          </View>
-        ))}
+              {targets && (
+                <View style={s.track}>
+                  <View
+                    style={{
+                      backgroundColor: color,
+                      width: `${Math.min(100, (values[key] / Math.max(targets[key], 1)) * 100)}%`,
+                      height: 7,
+                    }}
+                  />
+                </View>
+              )}
+            </View>
+          );
+        })}
       </View>
-      {remaining < 0 && <Hint>偶尔超出没关系，不用刻意少吃。</Hint>}
+      {remaining !== null && remaining < 0 && <Hint>偶尔超出没关系，不用刻意少吃。</Hint>}
       {details && (
         <View style={[s.divider, { paddingTop: 12, gap: 8 }]}>
-          {targets && <Hint>{rest ? '休息日比训练日少' : '训练日比休息日多'} 25 克碳水，约 100 千卡。</Hint>}
+          {targets && <TargetDetails targets={targets} rest={rest} />}
           <Hint>
             营养值按可食部分估算，非医疗建议。内置数据来自美国农业部 FoodData Central（SR Legacy，2018 年）。
           </Hint>
@@ -141,14 +170,11 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
       <Card style={{ gap: 0, paddingVertical: 6 }}>
         {meals.map((meal, index) => {
           const entries = food.log[date]?.[meal] ?? [];
-          const budget = targets && index < 3 && Math.round(targets.kcal * (index === 1 ? 0.4 : 0.3));
+          const { target: budget, amount } = mealDisplay(meal, entries, targets);
           const open = expanded === meal;
           const Arrow = open ? ChevronUp : ChevronDown;
-          const recorded =
-            entries.length || budget
-              ? summary(entries).kcal + (budget ? ' / ' + budget : '') + ' 千卡'
-              : '未记录';
-          const planned = budget ? '目标 ' + budget + ' 千卡' : '暂无目标';
+          const recorded = amount === null ? '未记录' : amount + ' 千卡';
+          const planned = budget !== null ? '目标 ' + budget + ' 千卡' : '暂无目标';
           return (
             <View key={meal} style={[s.group, index > 0 && s.divider]}>
               <View style={row}>
@@ -166,7 +192,7 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
                 >
                   <Bowl meal={meal} size={48} />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <View style={[row, { gap: 6 }]}>
+                    <View style={[row, { gap: 6, flexWrap: 'wrap' }]}>
                       <Text style={s.heading}>{meal}</Text>
                       {!!entries.length && <Arrow size={18} color={C.muted} />}
                     </View>
@@ -318,7 +344,7 @@ export default function FoodScreen(props: Props) {
 
 const s = StyleSheet.create({
   heading: { fontSize: 16, fontWeight: '700', color: C.ink },
-  name: { fontSize: 16, color: C.ink },
+  name: { fontSize: 16, lineHeight: 23, color: C.ink },
   details: { fontSize: 15, fontWeight: '600', color: C.blue },
   amount: { fontSize: 15, lineHeight: 23, fontVariant: ['tabular-nums'], color: C.muted },
   warning: { fontSize: 15, lineHeight: 23, color: C.red },
