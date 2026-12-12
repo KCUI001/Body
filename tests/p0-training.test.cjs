@@ -11,6 +11,8 @@ const {
   undoAdjustment,
 } = require('../src/training/model');
 const { addDays } = require('../src/utils/date');
+const { answerFor, coachContext } = require('../src/coach/model');
+const { emptyFood } = require('../src/food/model');
 
 const start = '2026-12-26';
 const day = (n) => addDays(start, n);
@@ -125,4 +127,37 @@ test('通用计划不加量，历史完成、未完成、疼痛和停练都不�
     assert.equal(trainingFeedback(p, state, day(14), day(14)), undefined);
   }
   assert.equal(trainingFeedback(p, stopped, day(7), day(7)).next.date, day(21));
+});
+
+test('已完成训练只按实际下一课解释调量，改档、撤销和历史记录不重放旧建议', () => {
+  const p = { ...profile, days: 1, minutes: 15 };
+  const date = day(7);
+  const data = train(p, train(p, emptyTraining, 0, '轻松'), 7, '轻松');
+  const original = structuredClone(data);
+  assert.equal(data.logs[date].adjustment.delta, 1);
+  assert.equal(getSession(p, data, day(14)).exercises[0].reps, 9);
+  const stale = /多做 1 次|有氧多 30 秒|已增加下次训练量|力量每组\s*9 次/;
+  const check = (profile, expected, now = date, training = data) => {
+    const ctx = coachContext('跟练', date, { profile, training, food: emptyFood }, now);
+    for (const question of ['查看训练安排', '想换个动作']) {
+      const { text, source } = answerFor(question, ctx);
+      assert.match(text, expected);
+      assert.doesNotMatch(text + source, stale);
+    }
+  };
+  const none = { ...p, restrictions: ['其他'] };
+  assert.equal(trainingFeedback(none, data, date, date).next, undefined);
+  assert.doesNotMatch(getSession(none, data, date).note, stale);
+  check(none, /没有可安排的训练/);
+  const changed = { ...p, restrictions: ['膝'] };
+  assert.equal(getSession(changed, data, day(14)).exercises[0].reps, 8);
+  check(changed, /最新计划/);
+  check({ ...p, skipped: [3] }, /通用计划暂不调量/);
+  check(p, /已记录/, day(8));
+  check(p, /已撤销/, date, undoAdjustment(data, date));
+  const valid = coachContext('今日', date, { profile: p, training: data, food: emptyFood }, date);
+  const reply = answerFor('查看训练安排', valid);
+  assert.match(reply.text, /已增加下次训练量.*力量每组 9 次/);
+  assert.doesNotMatch(reply.text + reply.source, /有氧/);
+  assert.deepEqual(data, original);
 });

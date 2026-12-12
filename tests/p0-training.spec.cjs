@@ -171,3 +171,73 @@ test('午夜后旧页面不能续写前一天的记录，重开只读查看已�
   await see(page, '往期记录请查看日志');
   await absent(page, /完成本组|下次训练/);
 });
+
+async function completeEasySessions(page) {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openProfile(page, { start: '2026-12-14', minutes: 15 });
+  const complete = async () => {
+    await tap(page, '开始训练');
+    for (let i = 0; i < 3; i++) {
+      if (i) await tap(page, '结束休息');
+      await tap(page, '完成本组');
+    }
+    await tap(page, '轻松');
+    await tap(page, '没有不适，结束训练');
+    await see(page, /已记录 3 \/ 3 组/);
+  };
+  await complete();
+  await page.clock.setSystemTime(new Date('2026-12-21T12:00:00+08:00'));
+  await page.reload();
+  await complete();
+  await see(page, /力量每组\s*8 次 → 9 次/);
+}
+
+async function changeRestriction(page, area) {
+  await tab(page, '我的');
+  await tap(page, '编辑档案');
+  for (let i = 0; i < 3; i++) await tap(page, '下一步');
+  await tap(page, area);
+  await tap(page, '下一步');
+  await tap(page, '保存档案');
+}
+
+const stale = /多做 1 次|有氧多 30 秒|已增加下次训练量|力量每组\s*9 次/;
+
+test('完成后改档无课，首页、跟练和教练依据均不沿用旧加量', async ({ page }) => {
+  await completeEasySessions(page);
+  await changeRestriction(page, '其他');
+  await tap(page, '训练已记录。');
+  await see(page, '不再提示这一条');
+  await absent(page, stale);
+  await see(page, /当前没有可安排的训练/);
+  await tap(page, '查看记录');
+  await see(page, /当前没有可安排的训练/);
+  await absent(page, /撤销调整|接受调整/);
+  await page.getByLabel('问教练', { exact: true }).click();
+  const panel = page.getByTestId('dialog-panel');
+  await tap(panel, '查看训练安排');
+  await tap(panel, '查看依据');
+  await expect(panel).toContainText('2026-12-21');
+  await expect(panel).not.toContainText(stale);
+  await expect(panel).toContainText('当前没有可安排的训练');
+});
+
+test('首页显示实际加量目标，改档仍有课时按新计划，回看历史只显示记录', async ({ page }) => {
+  await completeEasySessions(page);
+  await tab(page, '今日');
+  await tap(page, '训练已记录。');
+  await see(page, /已增加下次训练量.*力量每组 9 次/);
+  await changeRestriction(page, '膝');
+  await tap(page, '训练已记录。');
+  await see(page, /下次按最新计划安排/);
+  await absent(page, stale);
+  await tap(page, '查看记录');
+  await see(page, /力量每组\s*8 次$/);
+  await absent(page, /撤销调整|接受调整/);
+  await page.clock.setSystemTime(new Date('2026-12-22T12:00:00+08:00'));
+  await page.reload();
+  await page.getByLabel(/12月21日.*已完成训练/).click();
+  await tap(page, '训练已记录。');
+  await see(page, /已记录 3 \/ 3 组.*轻松/);
+  await absent(page, /下次|多做 1 次|有氧多 30 秒/);
+});
