@@ -11,7 +11,7 @@
     "build:web": "expo export -p web --output-dir web-build",
     "typecheck": "tsc --noEmit",
     "test": "node --require tsx/cjs --test tests/*.test.cjs",
-    "check": "npm run typecheck && npm test",
+    "check": "node scripts/preview-version.cjs && npm run typecheck && npm test",
     "test:web": "playwright test",
     "format": "prettier --write App.tsx src tests scripts playwright.config.cjs package.json"
   },

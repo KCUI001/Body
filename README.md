@@ -10,7 +10,7 @@ Windows 已构建过就双击 `start.bat`，访问 [本机预览](http://127.0.0
 | --- | --- |
 | 按锁文件安装 | `npm ci` |
 | 边改边看 | `npm run web` |
-| 检查类型和业务规则 | `npm run check` |
+| 检查版本、类型和业务规则 | `npm run check` |
 | 更新 Web 预览并走查核心路径 | `npm run build:web` 后执行 `npm run test:web` |
 | 检查两个原生平台能否打包资源 | `npx expo export -p android -p ios` |
 
@@ -27,7 +27,14 @@ Windows 已构建过就双击 `start.bat`，访问 [本机预览](http://127.0.0
 
 ## 改动放在哪里
 
-计划、饮食和测量各自的计算逻辑在 `src/training`、`src/food`、`src/metrics` 的 `model.ts`。页面通过 `src/store/body.ts` 保存本机数据。改危险信号时一起改 `src/utils/safety.ts` 的版本和 `tests/safety.test.cjs`。改档案字段要验证旧版迁移。多工作区从同一提交出发，各自改独立模块，主分支合入前跑上面的检查。
+计划、饮食和测量各自的计算逻辑在 `src/training`、`src/food`、`src/metrics` 的 `model.ts`。页面通过 `src/store/body.ts` 保存本机数据。改危险信号时一起改 `src/utils/safety.ts` 的版本和 `tests/safety.test.cjs`。改档案字段要验证旧版迁移。
+
+## Git 版本怎么管
+
+- `main` 保留通过验收的版本。这轮由 `feature/body-daily` 集成。并行开发从同一提交各开一个 Orca 工作区和 `feature/*` 或 `fix/*` 分支。一次提交只解决一件事，带上对应测试。
+- `verify/body-ui` 和 `verify/body-android` 只做验证，用 `git merge --ff-only` 对齐待测提交。合入 `main` 前跑上面的检查，确认两个工作区测的是同一份代码。
+- 每次交付新包，递增 `app.json` 的 Android 和 iOS 构建号。预览标签末尾就是构建号，例如 `v0.2.0-preview.2`。把完整 APK SHA-256 写进附注标签。后续包名带校验值前 12 位，安装包留在本地。
+- 正式验收后才标 `v0.2.0`。之后修复发 `0.2.1`，新增功能发 `0.3.0`。需要回查时用 `git show --no-patch v0.2.0-preview.2`。已共享的提交用 `git revert` 撤销，保留原标签。
 
 ## 试用边界
 
