@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowUp, ShieldAlert, Sparkles, X } from 'lucide-react-native';
 import { useBody } from '../store/body';
 import { currentExercise, getSession, replaceCurrent } from '../training/model';
-import { Meal, totals } from '../food/model';
+import { Meal, totals, meals } from '../food/model';
 import { riskOf, warnings, medicalQuestion, ruleVersion } from '../utils/safety';
 import { targetsFor, profileRisk } from '../utils/calculations';
 import { today, dateLabel } from '../utils/date';
@@ -52,8 +52,13 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
   const [answer, reply] = useState<Reply>();
   const [question, ask] = useState('');
   const [details, expand] = useState(false);
-  const exercise = ex ? ex.name + '怎么做？' : '今天练什么？';
-  const choices = ['今天还可以吃多少？', exercise, '想换个动作', '训练量怎么调？'];
+  const exercise = ex ? ex.name + '怎么做？' : '查看训练安排';
+  const choices = [
+    date === today() ? '今天还可以吃多少？' : '这天的营养目标',
+    exercise,
+    ...(ex ? ['想换个动作'] : []),
+    '训练量怎么调？',
+  ];
   if (page !== '饮食' && !page.startsWith('记录')) choices.unshift(choices.splice(1, 1)[0]);
   function send(q: string) {
     if (!q.trim() || blocked) return;
@@ -72,6 +77,28 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
         text: '我无法诊断、开药或决定是否需要就医。请咨询医生；如果正在运动，先停下来。',
         source: 'Body 资料库 / 运动损伤预防 · 风险筛查',
       });
+    const requested = session.exercises.find((x) => q.includes(x.name));
+    if (requested && !/换|替代/.test(q))
+      return reply({
+        text:
+          requested.name +
+          '主要练' +
+          requested.muscle +
+          '。' +
+          requested.tip +
+          ' ' +
+          requested.mistake +
+          ' 安排 ' +
+          requested.sets +
+          ' 组，每组 ' +
+          requested.reps +
+          ' ' +
+          requested.unit +
+          '。',
+        source,
+        action: '查看训练',
+        run: train,
+      });
     if (/训练量|疲劳|加量|减量|太累|轻松/.test(q))
       return reply({
         text: '最近两次训练的完成情况和疲劳感会影响下次的量。只有一次记录时先维持原计划。调整原因和撤销入口在训练日志里。',
@@ -88,7 +115,7 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
           ? '午餐'
           : /晚/.test(q)
             ? '晚餐'
-            : (['早餐', '午餐', '晚餐'].find((m) => !food.log[date]?.[m as Meal]?.length) as Meal) || '加餐';
+            : meals.find((m) => !food.log[date]?.[m]?.length) || '加餐';
       const text = target
         ? '这天的目标是 ' +
           target.kcal +
@@ -106,7 +133,7 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
       return reply({
         text,
         source: 'Body 资料库 / 营养学 · Mifflin-St Jeor 公式，以及本机饮食记录。估算方法见「我的」。',
-        action: '记录' + meal,
+        action: date > today() ? '查看饮食目标' : '记录' + meal,
         run: () => eat(meal),
       });
     }
@@ -120,7 +147,10 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
           train();
         },
       });
-    if (/练|动作|运动|锻炼|计划|怎么做/.test(q) || (ex && q.includes(ex.name)))
+    if (
+      /今天练|训练安排|练什么|当前动作|怎么练|这节课|运动计划|训练计划/.test(q) ||
+      (ex && q.includes(ex.name))
+    )
       return reply({
         text: ex
           ? session.title +
@@ -132,7 +162,7 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
             ex.muscle +
             '。' +
             ex.tip +
-            ' 常见错误是' +
+            ' ' +
             ex.mistake
           : session.note || '这节课已记录。',
         source,

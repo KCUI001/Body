@@ -5,7 +5,14 @@ import { today, addDays } from '../utils/date';
 import { profileRisk, diets, goals } from '../utils/calculations';
 import { emptyFood, demoFood, FoodData } from '../food/model';
 import { emptyMetrics, MetricsData } from '../metrics/model';
-import { emptyTraining, stopTraining, TrainingData } from '../training/model';
+import {
+  emptyTraining,
+  stopTraining,
+  TrainingData,
+  getSession,
+  recordSet,
+  finishTraining,
+} from '../training/model';
 
 export type Habit = '饮水' | '拉伸' | '睡眠';
 export type Draft = {
@@ -74,17 +81,30 @@ function example(): Data {
   const d = today();
   const profile: Profile = {
     ...defaultProfile(),
-    start: d,
+    start: addDays(d, -14),
     name: '小满',
     gender: 'female',
     height: 168,
     weight: 59,
     age: 26,
   };
+  let training = emptyTraining;
+  for (const day of [-7, -5, -3]) {
+    const date = addDays(d, day);
+    for (const exercise of getSession(profile, training, date).exercises) {
+      for (let i = 0; i < exercise.sets; i++) training = recordSet(profile, training, date, exercise.reps, 0);
+    }
+    training = finishTraining(training, date, '适中');
+  }
   return {
     ...blank(profile),
+    training,
     food: demoFood(d),
-    habits: { [d]: { 睡眠: true } },
+    habits: {
+      [d]: { 睡眠: true },
+      [addDays(d, -1)]: { 睡眠: true, 饮水: true },
+      [addDays(d, -2)]: { 饮水: true, 拉伸: true },
+    },
     metrics: {
       ...emptyMetrics,
       entries: Object.fromEntries(
@@ -194,7 +214,30 @@ export const useBody = create<State>((set, get) => {
       }
     },
     patch(delta) {
-      const next = { ...get(), ...delta };
+      // An unfinished profile edit must not undo later recovery or weight entries.
+      const state = get();
+      if (delta.profile && state.draft && !state.demo) {
+        const { weight, restrictions } = delta.profile;
+        const weightChanged = weight !== state.profile.weight;
+        const draft = state.draft;
+        delta.draft = {
+          ...draft,
+          profile: {
+            ...draft.profile,
+            ...(weightChanged ? { weight } : {}),
+            restrictions: [
+              ...new Set([
+                ...draft.profile.restrictions.filter(
+                  (a) => !state.profile.restrictions.includes(a) || restrictions.includes(a),
+                ),
+                ...restrictions,
+              ]),
+            ],
+          },
+          numbers: weightChanged ? { ...draft.numbers, weight: String(weight) } : draft.numbers,
+        };
+      }
+      const next = { ...state, ...delta };
       set({ ...delta, blocked: !!next.risk || profileRisk(next.profile) });
       persist();
     },
@@ -210,6 +253,13 @@ export const useBody = create<State>((set, get) => {
       const s = get(),
         d = today();
       const base = s.demo ? blank({ ...profile, start: d }) : { ...personalData(s), profile };
+      if (!s.demo) {
+        const locked = s.profile.restrictions.filter((a) => {
+          const status = s.metrics.recovery[a];
+          return status && status.phase !== '已恢复';
+        });
+        base.profile = { ...profile, restrictions: [...new Set([...profile.restrictions, ...locked])] };
+      }
       if (profile.weight && (s.demo || profile.weight !== s.profile.weight)) {
         const { entries } = base.metrics;
         base.metrics = {

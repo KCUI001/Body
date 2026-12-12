@@ -4,13 +4,14 @@ module.exports = defineConfig({
   testMatch: '*.spec.cjs',
   outputDir: '.expo/playwright',
   use: {
-    baseURL: 'http://127.0.0.1:18080',
+    baseURL: 'http://127.0.0.1:18084',
     channel: process.env.BODY_BROWSER || 'chrome',
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: 'python desktop.py --no-browser',
-    url: 'http://127.0.0.1:18080',
-    reuseExistingServer: true,
+    command: 'python -m http.server 18084 --bind 127.0.0.1 --directory web-build',
+    url: 'http://127.0.0.1:18084',
+    reuseExistingServer: false,
+    stderr: 'ignore',
   },
 });

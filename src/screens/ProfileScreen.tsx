@@ -54,29 +54,31 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
   const rest = targetsFor(p, true);
   return (
     <View style={{ gap: 17 }}>
-      <Card>
-        <Tap style={[row, { gap: 15 }]} onPress={setup}>
-          <UserRound size={26} color={C.blue} />
-          <View style={{ flex: 1, gap: 3 }}>
-            <Title>{demo ? '示例档案' : p.name || '个人档案'}</Title>
-            <Hint>
-              {demo ? '试用记录仅在本次打开期间保留' : '已填写 ' + completeness(p) + '%　编辑目标和偏好'}
-            </Hint>
-          </View>
-          <ChevronRight color={C.muted} size={22} />
-        </Tap>
-        <Hint>
-          {goals[p.goal]}　每周 {p.days} 天，每次 {p.minutes} 分钟{'\n'}
-          {p.experience}　{p.equipment}　{diets[p.diet]}饮食
-        </Hint>
-        {!demo && (
+      {!paused && (
+        <Card>
+          <Tap style={[row, { gap: 15 }]} onPress={setup}>
+            <UserRound size={26} color={C.blue} />
+            <View style={{ flex: 1, gap: 3 }}>
+              <Title>{demo ? '示例档案' : p.name || '个人档案'}</Title>
+              <Hint>
+                {demo ? '试用记录仅在本次打开期间保留' : '已填写 ' + completeness(p) + '%　编辑目标和偏好'}
+              </Hint>
+            </View>
+            <ChevronRight color={C.muted} size={22} />
+          </Tap>
           <Hint>
-            受限部位　{p.restrictions.join('、') || '未标记'}
-            {p.allergies.length ? '\n过敏和忌口　' + p.allergies.join('、') : ''}
+            {goals[p.goal]}　每周 {p.days} 天，每次 {p.minutes} 分钟{'\n'}
+            {p.experience}　{p.equipment}　{diets[p.diet]}饮食
           </Hint>
-        )}
-        <Button label={draft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案'} onPress={setup} />
-      </Card>
+          {!demo && (
+            <Hint>
+              受限部位　{p.restrictions.join('、') || '未标记'}
+              {p.allergies.length ? '\n过敏和忌口　' + p.allergies.join('、') : ''}
+            </Hint>
+          )}
+          <Button label={draft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案'} onPress={setup} />
+        </Card>
+      )}
       {!blocked && !paused && (
         <Card>
           <View style={between}>
@@ -119,7 +121,7 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
           <Title>隐私与数据</Title>
         </View>
         <Hint>
-          档案和记录只保存在本机，未单独加密。没有云端备份，清除应用或浏览器数据会丢失记录。Body
+          档案和记录只保存在本机，未单独加密。Body 不提供云端备份，清除应用或浏览器数据会丢失记录。Body
           不读取相机、系统健康数据或通知。
         </Hint>
         {!demo && (

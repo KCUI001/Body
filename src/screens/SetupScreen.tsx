@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../ui';
 import { Profile } from '../types';
 import { defaultProfile, draftFor, useBody, Draft } from '../store/body';
-import { diets, goals, steps, targetsFor } from '../utils/calculations';
+import { diets, goals, steps, targetsFor, profileRisk } from '../utils/calculations';
 import { areas } from '../metrics/model';
 import { warnings } from '../utils/safety';
 import { Brand } from '../components/Brand';
@@ -57,7 +57,7 @@ export default function SetupScreen({
   close: () => void;
   finish: (message: string) => void;
 }) {
-  const { draft, demo, profile, patch, activate, legacy, unsaved } = useBody();
+  const { draft, demo, profile, patch, activate, legacy, unsaved, risk, metrics } = useBody();
   const [consent, setConsent] = useState(!demo || (!!draft && !legacy));
   const [error, setError] = useState('');
   const [allergy, setAllergy] = useState(draft?.profile.allergies.join('、') ?? profile.allergies.join('、'));
@@ -120,9 +120,11 @@ export default function SetupScreen({
       profile.restrictions.join() !== nextP.restrictions.join();
     activate(nextP);
     finish(
-      demo
-        ? '已按档案生成本周计划。'
-        : (changed ? '已更新训练安排。' : '档案已保存。') +
+      risk || profileRisk(nextP)
+        ? '档案已保存。请先查看安全提示。'
+        : demo
+          ? '已生成本周计划，可在「训练」查看。'
+          : (changed ? '已更新训练安排。' : '档案已保存。') +
             (diff ? '训练日目标' + (diff > 0 ? '增加' : '减少') + Math.abs(diff) + ' 千卡。' : ''),
     );
   }
@@ -268,7 +270,18 @@ export default function SetupScreen({
                     <Choices
                       values={areas}
                       value={p.restrictions}
-                      onPick={(area) => edit({ restrictions: toggle(p.restrictions, area) })}
+                      onPick={(area) => {
+                        if (
+                          !demo &&
+                          metrics.recovery[area] &&
+                          metrics.recovery[area]?.phase !== '已恢复' &&
+                          profile.restrictions.includes(area)
+                        ) {
+                          setError('请在「身体」里更新' + area + '部的恢复情况，再解除限制。');
+                          return;
+                        }
+                        edit({ restrictions: toggle(p.restrictions, area) });
+                      }}
                     />
                     <Text style={s.label}>是否处于孕产期、哺乳期，或患有严重慢性病、进食障碍？</Text>
                     <Choices

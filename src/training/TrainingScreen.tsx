@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, History, Play } from 'lu
 import { useBody } from '../store/body';
 import { between, Button, C, Card, figures, Hint, row, Tap, Title } from '../ui';
 import { addDays, dateLabel, localDate, today } from '../utils/date';
-import { dayGap, getSession, type TrainingLog } from './model';
+import { dayGap, getSession, undoAdjustment, type TrainingLog } from './model';
 import SessionScreen from './SessionScreen';
 
 type Mode = 'week' | 'session' | 'history';
@@ -120,7 +120,8 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
 }
 
 function Logbook({ onBack }: { onBack: () => void }) {
-  const logs = useBody((state) => state.training.logs);
+  const { training, patch } = useBody();
+  const logs = training.logs;
   const [filter, setFilter] = useState('全部');
   const [open, setOpen] = useState('');
   const [period, setPeriod] = useState(0);
@@ -240,7 +241,19 @@ function Logbook({ onBack }: { onBack: () => void }) {
                       <ChevronRight color={C.muted} size={18} />
                     )}
                   </Tap>
-                  {open === date && <LogDetails log={log} filter={filter} />}
+                  {open === date && (
+                    <>
+                      <LogDetails log={log} filter={filter} />
+                      {!!log.adjustment?.delta && !log.adjustment.undone && (
+                        <Button
+                          label="撤销调整"
+                          style={{ marginBottom: 16 }}
+                          variant="soft"
+                          onPress={() => patch({ training: undoAdjustment(training, date) })}
+                        />
+                      )}
+                    </>
+                  )}
                 </View>
               );
             })}

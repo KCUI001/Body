@@ -92,6 +92,42 @@ test('跟练中问教练，危险信号停止两类计划', async ({ page: p }) 
   await see(p, '已暂停训练和饮食建议');
   await expect(p.getByLabel('添加早餐')).toHaveCount(0);
 });
+test('训练中遇到疼痛，立即停止，严重情况持续拦截', async ({ page: p }) => {
+  await press(p, '开始训练');
+  await press(p, '疼痛或不适');
+  await see(p, '已停止训练');
+  await expect(p.getByText('完成本组')).toHaveCount(0);
+  await press(p, '膝');
+  await press(p, '剧烈');
+  await see(p, '已暂停训练和饮食建议');
+  await tab(p, '今日');
+  await expect(p.getByText('开始训练')).toHaveCount(0);
+  await tab(p, '身体');
+  await expect(p.getByText(/重度.*受限/)).toBeVisible();
+});
+
+test('校验建档数据，保留通用计划和隐私开关', async ({ page: p }) => {
+  await press(p, '示例 · 建档');
+  await press(p, '同意并继续');
+  await enter(p, '身高', '999');
+  await press(p, '下一步');
+  await expect(p.getByText(/请核对身高/)).toBeVisible();
+  await enter(p, '身高', '');
+  for (let i = 0; i < 5; i++) await press(p, '跳过这一步');
+  await expect(p.getByText(/待补充/)).toBeVisible();
+  await expect(p.getByText(/还可摄入/)).toHaveCount(0);
+  await tab(p, '我的');
+  await p.getByLabel('使用本机健康档案').click();
+  await tab(p, '今日');
+  await see(p, '已暂停使用健康档案');
+  await p.reload();
+  await see(p, '已暂停使用健康档案');
+  await press(p, '去隐私设置');
+  await p.getByLabel('使用本机健康档案').click();
+  await tab(p, '今日');
+  await see(p, '开始训练');
+});
+
 test('旧版档案回填，未成年人不生成饮食和训练目标', async ({ page: p }) => {
   await p.evaluate(() =>
     localStorage.setItem(

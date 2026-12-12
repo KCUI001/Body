@@ -36,7 +36,7 @@ type Props = {
 const habits = [
   ['饮水', '记得补水', Droplets, '#3383EE', '#E8F3FF'],
   ['拉伸', '放松肌肉', PersonStanding, '#E7792E', '#FFF1E4'],
-  ['睡眠', '睡够 7 小时', Moon, '#8054D7', '#F1EDFF'],
+  ['睡眠', '按时休息', Moon, '#8054D7', '#F1EDFF'],
 ] as const;
 function useLayout() {
   const { width, fontScale } = useWindowDimensions();
@@ -403,11 +403,11 @@ function Reminder({ date }: { date: string }) {
   const [expanded, show] = useState(false);
   const t = getSession(profile, training, date);
   const id = t.rest ? 'rest' : t.started ? 'feedback' : 'prepare';
-  if (hidden.includes(id) || t.stopped) return null;
+  if (hidden.includes(id) || t.stopped || (t.rest && t.title !== '休息日')) return null;
   const copy = t.completed
     ? ['训练已记录。', t.note]
     : t.rest
-      ? ['今天留给恢复，不用补练。', '计划已在训练课之间留出休息时间。']
+      ? ['休息日不用补练。', '计划已在训练课之间留出休息时间。']
       : t.started
         ? ['记下今天练完的感受。', '连续两次训练的完成情况和疲劳程度，会影响下一次的训练量。']
         : [

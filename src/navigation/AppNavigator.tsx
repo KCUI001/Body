@@ -63,7 +63,7 @@ function Nav({
   side: boolean;
   setup: () => void;
 }) {
-  const { demo, draft, profile } = useBody();
+  const { demo, draft, profile, paused } = useBody();
   const wide = useWindowDimensions().width > 1180;
   return (
     <View style={side ? [s.side, { width: wide ? 218 : 182 }] : s.bottom}>
@@ -109,7 +109,7 @@ function Nav({
             <Avatar />
             <View style={{ flex: 1, gap: 4 }}>
               <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: C.ink }}>
-                {demo ? '示例体验' : profile.name || '我的档案'}
+                {demo ? '示例体验' : paused ? '已暂停' : profile.name || '我的档案'}
               </Text>
               <Text style={{ fontSize: 13, color: C.blue }}>
                 {demo ? (draft ? '继续填写' : '建立档案') : '档案设置'}
