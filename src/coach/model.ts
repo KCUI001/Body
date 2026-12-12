@@ -1,6 +1,6 @@
 import type { Food } from '../food/library';
 import { meals, type FoodData, type Meal } from '../food/model';
-import { getSession, pending, type TrainingData } from '../training/model';
+import { pending, sessionWithFeedback, type TrainingData } from '../training/model';
 import type { Profile, Risk } from '../types';
 import { addDays, today } from '../utils/date';
 import { medicalQuestion, riskOf, ruleVersion, warnings } from '../utils/safety';
@@ -9,7 +9,7 @@ import { nutritionReply } from './nutrition';
 type Data = { profile: Profile; training: TrainingData; food: FoodData };
 export function coachContext(page: string, date: string, data: Data, now = today()) {
   const { profile, training, food } = data;
-  const session = getSession(profile, training, date);
+  const session = sessionWithFeedback(profile, training, date, now);
   const current = pending(session);
   const meal = meals.find((m) => page === '记录' + m);
   return { page, date, now, profile, training, food, session, current, meal };

@@ -146,8 +146,9 @@ export function getSession(profile: Profile, data: TrainingData, date: string): 
   const key = planKey(profile);
   if (log && (log.status !== 'active' || (log.planKey !== key && done > 0))) {
     const completed = log.status === 'finished';
+    // A saved adjustment describes the old plan. Keep the record factual when browsing history.
     const note = completed
-      ? (log.adjustment?.reason ?? '训练已记录。')
+      ? `已记录 ${done} / ${log.total} 组。${log.fatigue ? '训练感受为' + log.fatigue + '。' : ''}`
       : log.status === 'active'
         ? '档案有变化，已保留这次记录。新安排从下次训练生效。'
         : '这次训练已停止。恢复运动前请先接受专业评估。';
@@ -302,6 +303,28 @@ export function trainingFeedback(profile: Profile, data: TrainingData, date: str
         : '最近两次比较吃力或没做完，已减少下次训练量。';
   }
   return { next, targets, adjusted, reason };
+}
+
+// Only the reminder and coach need a live summary. Keep next-session lookup out
+// of getSession itself, which the weekly calendar and trainingFeedback both use.
+export function sessionWithFeedback(
+  profile: Profile,
+  data: TrainingData,
+  date: string,
+  now: string,
+): Session {
+  const session = getSession(profile, data, date);
+  if (!session.completed) return session;
+  const feedback = trainingFeedback(profile, data, date, now);
+  if (!feedback) return session;
+  let note = feedback.reason;
+  if (feedback.adjusted) {
+    const targets = feedback.targets.map(({ exercise }) =>
+      exercise.unit === '次' ? `力量每组 ${exercise.reps} 次` : `${exercise.name} ${exercise.reps} 秒`,
+    );
+    note += targets.join('，') + '。';
+  }
+  return { ...session, note };
 }
 
 export function pending(session: Session) {

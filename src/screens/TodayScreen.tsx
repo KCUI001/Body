@@ -15,7 +15,7 @@ import {
   Play,
   Plus,
 } from 'lucide-react-native';
-import { getSession } from '../training/model';
+import { getSession, sessionWithFeedback } from '../training/model';
 import { Meal, meals, totals } from '../food/model';
 import { mealDisplay, nutrients } from '../food/nutritionDisplay';
 import { Bowl } from '../components/Bowl';
@@ -462,7 +462,7 @@ function Habits({ date }: { date: string }) {
 function Reminder({ date }: { date: string }) {
   const { profile, training, hidden, patch } = useBody();
   const [expanded, show] = useState(false);
-  const t = getSession(profile, training, date);
+  const t = sessionWithFeedback(profile, training, date, today());
   const id = t.rest ? 'rest' : t.started ? 'feedback' : 'prepare';
   if (hidden.includes(id) || t.stopped || (t.rest && t.title !== '休息日')) return null;
   const copy = t.completed
