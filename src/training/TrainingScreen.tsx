@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, History, Play } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, History, Play } from 'lucide-react-native';
 import { useBody } from '../store/body';
+import type { Profile } from '../types';
 import { between, Button, C, Card, figures, Hint, row, Tap, Title } from '../ui';
+import { goals } from '../utils/calculations';
 import { addDays, dateLabel, localDate, today } from '../utils/date';
-import { dayGap, getSession, undoAdjustment, type TrainingLog } from './model';
+import { dayGap, trainingWeek, undoAdjustment, type TrainingLog } from './model';
 import SessionScreen from './SessionScreen';
 
 type Mode = 'week' | 'session' | 'history';
@@ -21,6 +23,7 @@ export default function TrainingScreen({ mode, date, onMode }: Props) {
         date={date}
         onWeek={() => onMode('week', date)}
         onHistory={() => onMode('history', date)}
+        onNext={(next) => onMode('session', next)}
       />
     );
   return <Week date={date} onMode={onMode} />;
@@ -32,12 +35,8 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
   const [offset, setOffset] = useState(0);
   const base = Math.max(0, Math.floor(dayGap(profile.start, date) / 7)) + offset;
   const first = addDays(profile.start, base * 7);
-  const days = Array.from({ length: 7 }, (_, n) => {
-    const d = addDays(first, n);
-    return { day: d, ...getSession(profile, training, d) };
-  });
-  const planned = days.filter((item) => !item.rest).length;
-  const completed = days.filter((item) => item.completed).length;
+  const week = trainingWeek(profile, training, first);
+  const { days, completed, count } = week;
   return (
     <View style={s.stack}>
       <View style={[between, s.wrap]}>
@@ -62,13 +61,18 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
               {short(first)} – {short(days[6].day)}
             </Title>
             <Hint>
-              已练 {completed} / {planned} 次
+              {week.stopped
+                ? `已练 ${completed} 次 · 停止 ${week.stopped} 次`
+                : count
+                  ? `已练 ${completed} / ${count} 次`
+                  : '暂无训练'}
             </Hint>
           </View>
           <Tap accessibilityLabel="下一周" onPress={() => setOffset(offset + 1)} style={s.arrow}>
             <ChevronRight color={C.ink} size={20} />
           </Tap>
         </View>
+        <Conditions profile={profile} week={week} />
         {days.map((item) => {
           const current = item.day === now;
           const actionable = current && !item.completed && !item.rest && !item.stopped;
@@ -112,7 +116,70 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
           );
         })}
       </Card>
-      {planned < profile.days && <Hint>因身体限制，部分训练日改为休息。</Hint>}
+    </View>
+  );
+}
+
+const equipmentLabel = (value: Profile['equipment']) => (value === '健身房' ? '健身房器械' : value);
+
+function Conditions({
+  profile,
+  week,
+}: {
+  profile: Profile & { venue?: string };
+  week: ReturnType<typeof trainingWeek>;
+}) {
+  const [open, setOpen] = useState(false);
+  const { days, minutes, experience, equipment, restrictions, skipped, venue } = profile;
+  const { count, min, max, unavailable, shortened, retained, stopped } = week;
+  const duration = min === max ? min : `${min}–${max}`;
+  const generic = skipped.includes(3);
+  return (
+    <View style={[s.divider, { gap: 5, paddingTop: 14, paddingBottom: 6 }]}>
+      <Hint>
+        档案　每周 {days} 天 · 每次 {minutes} 分钟{skipped.includes(2) ? '（待确认）' : ''}
+      </Hint>
+      <Text style={s.name}>安排　{count ? `${count} 天 · 每次约 ${duration} 分钟` : '暂无可用课程'}</Text>
+      {generic && <Hint>健康限制待确认，暂用初学徒手通用计划。请先补齐档案，确认适合运动再开始。</Hint>}
+      {!!restrictions.length && (
+        <Hint>
+          已避开涉及{restrictions.join('、')}的动作。
+          {shortened && '可选动作较少，已缩短课时。'}
+          {!!unavailable && `有 ${unavailable} 天没有合适的动作，当天暂停训练。`}
+        </Hint>
+      )}
+      {!!stopped && <Hint>另有 {stopped} 次训练已停止。</Hint>}
+      {retained && <Hint>档案已变更，原有训练记录已保留。</Hint>}
+      <Tap
+        style={[between, { minHeight: 48 }]}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+      >
+        <Text style={s.link}>核对训练条件</Text>
+        {open ? <ChevronUp color={C.blue} size={18} /> : <ChevronDown color={C.blue} size={18} />}
+      </Tap>
+      {open && (
+        <View style={{ gap: 4, paddingBottom: 10 }}>
+          <Hint>
+            目标　{goals[profile.goal]}
+            {skipped.includes(1) ? '（待确认）' : ''}
+          </Hint>
+          <Hint>
+            经验　{experience}
+            {skipped.includes(2) ? '（待确认）' : ''}
+          </Hint>
+          <Hint>
+            场地　{venue || '未填写'}
+            {venue ? '（仅作记录）' : ''}
+          </Hint>
+          <Hint>限制　{restrictions.join('、') || (generic ? '待确认' : '未标记')}</Hint>
+          <Hint>
+            可用器械　{equipmentLabel(equipment)}
+            {skipped.includes(2) ? '（待确认）' : ''}
+          </Hint>
+          {!!week.equipment.length && <Hint>计划用到　{week.equipment.map(equipmentLabel).join('、')}</Hint>}
+        </View>
+      )}
     </View>
   );
 }
@@ -293,7 +360,7 @@ export function LogDetails({ log, filter = '全部' }: { log: TrainingLog; filte
             </View>
           ),
       )}
-      {!!log.adjustment && <Hint>{log.adjustment.reason}</Hint>}
+      {!!log.adjustment && <Hint>当时的反馈　{log.adjustment.reason}</Hint>}
     </View>
   );
 }

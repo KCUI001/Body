@@ -14,6 +14,7 @@ import {
   replaceCurrent,
   skipRest,
   stopTraining,
+  trainingFeedback,
   undoAdjustment,
   undoSet,
   type Exercise,
@@ -22,44 +23,96 @@ import {
   type TrainingData,
 } from './model';
 
-type Props = { date: string; onWeek: () => void; onHistory: () => void };
+type Props = { date: string; onWeek: () => void; onHistory: () => void; onNext: (date: string) => void };
 
 function target(x: Exercise) {
-  return x.unit === '秒' && x.reps % 60 === 0 ? x.reps / 60 + ' 分钟' : x.reps + ' ' + x.unit;
+  if (x.unit === '次' || x.reps < 60) return x.reps + ' ' + x.unit;
+  const seconds = x.reps % 60;
+  return Math.floor(x.reps / 60) + (seconds ? ` 分 ${seconds} 秒` : ' 分钟');
 }
 
-export default function SessionScreen({ date, onWeek, onHistory }: Props) {
+export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props) {
   const { profile, training, patch, blocked } = useBody();
   const [ending, setEnding] = useState(false);
   const [planOpen, setPlanOpen] = useState(() => date !== today());
   const session = getSession(profile, training, date);
   const log = training.logs[date];
   const current = pending(session);
-  const preview = date !== today();
-  const save = (next: TrainingData) => patch({ training: next });
-  const pain = () => save(stopTraining(profile, training, date));
+  const now = today();
+  const preview = date !== now;
+  const save = (next: TrainingData) => {
+    // The app also checks the local day on resume and periodically while open.
+    if (date !== today()) return onWeek();
+    if (training === useBody.getState().training && next !== training) patch({ training: next });
+  };
+  const pain = () => patch({ training: stopTraining(profile, training, date) });
   if (blocked) return null;
-  if (log?.status === 'pain') return <PainForm date={date} />;
+  if (!preview && log?.status === 'pain') return <PainForm date={date} />;
 
-  if (session.rest || session.completed || session.stopped)
+  if (session.rest || session.completed || session.stopped) {
+    const feedback = session.completed ? trainingFeedback(profile, training, date, now) : undefined;
+    const next = feedback?.next;
     return (
       <Card>
-        <Title>{session.completed ? '训练已结束' : session.stopped ? '训练已停止' : session.title}</Title>
-        <Hint>
-          {dateLabel(date)}
-          {log ? '　已记录 ' + session.done + ' / ' + session.total + ' 组' : ''}
-        </Hint>
-        <Text style={s.copy}>{session.note}</Text>
-        {!!log?.pain && (
+        <View style={{ gap: 5 }}>
+          <Title>{session.completed ? '训练已结束' : session.stopped ? '训练已停止' : session.title}</Title>
+          <Hint>
+            {dateLabel(date)}
+            {log ? '　已记录 ' + session.done + ' / ' + session.total + ' 组' : ''}
+          </Hint>
+        </View>
+        {feedback ? (
+          <View style={s.entry} accessibilityLiveRegion="polite">
+            {next && (
+              <>
+                <Text style={s.blue}>
+                  下次训练　{next.date.slice(0, 4) !== date.slice(0, 4) ? next.date.slice(0, 4) + '年' : ''}
+                  {dateLabel(next.date)}
+                </Text>
+                <Title>{next.title}</Title>
+                <Hint>
+                  约 {next.minutes} 分钟 · {next.exercises.length} 个动作 · {next.total} 组
+                </Hint>
+                {feedback.targets.map(({ exercise, before }) => (
+                  <Text key={exercise.unit} style={s.copy}>
+                    {exercise.unit === '次' ? '力量每组' : exercise.name}　{before && target(before) + ' → '}
+                    {target(exercise)}
+                  </Text>
+                ))}
+              </>
+            )}
+            <Hint>{feedback.reason}</Hint>
+          </View>
+        ) : session.completed ? (
+          <Text style={s.copy}>
+            {log.title} · {log.fatigue ?? '已记录'}
+          </Text>
+        ) : (
+          <Text style={s.copy}>{session.note}</Text>
+        )}
+        {!preview && !!log?.pain && (
           <Hint>已标记{log.pain.area}部受限，后续会避开相关动作。可在「身体」更新恢复情况。</Hint>
         )}
-        {!!log?.adjustment?.delta && !log.adjustment.undone && (
+        {next && (
+          <Button
+            label={feedback.adjusted ? '接受调整并查看下次训练' : '查看下次训练'}
+            onPress={() => onNext(next.date)}
+          />
+        )}
+        {feedback?.adjusted && (
           <Button label="撤销调整" variant="soft" onPress={() => save(undoAdjustment(training, date))} />
         )}
-        <Button label="查看周计划" onPress={onWeek} />
-        {!!log && <Link label="查看训练日志" onPress={onHistory} arrow />}
+        <View style={[between, s.wrap]}>
+          {next ? (
+            <Link label="查看周计划" onPress={onWeek} />
+          ) : (
+            <Button label="查看周计划" onPress={onWeek} />
+          )}
+          {!!log && <Link label="查看训练日志" onPress={onHistory} arrow />}
+        </View>
       </Card>
     );
+  }
   if (!preview && (ending || !current))
     return (
       <Feedback
