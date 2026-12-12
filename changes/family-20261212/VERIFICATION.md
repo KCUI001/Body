@@ -4,13 +4,41 @@
 
 ## 版本与范围
 
-从 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa` 到业务提交 `22d31ee8df8c922e0fe02dfbba1d50e309087342`。三条 Orca 子线从 `808b76976d7e370cdf0016f469f51cacfd2eba6a` 开始，建档 `dffae23`、今日 `4e3adf4`、存储 `18466fe`，均已本地提交并交权。存储工作区补交 `a36e6d7`、`e8c1104`，集成区补上错误提示与交互回归 `ffc36c3`。接续卡与本记录随后单独提交。审核时用 `git diff --name-status 6dc2948 HEAD` 及 `git diff 6dc2948 HEAD` 核对交审版本的全部 28 个文件，包括新增文件。交接单自 `808b769` 起未变。
+从 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa` 到业务提交 `7f1ef007e5b2053d3d506a52504198d3f4e1b25a`。三条 Orca 子线从 `808b76976d7e370cdf0016f469f51cacfd2eba6a` 开始，建档 `dffae23`、今日 `4e3adf4`、存储 `18466fe`，均已本地提交并交权。存储工作区补交 `a36e6d7`、`e8c1104`，集成区补上错误提示与交互回归 `ffc36c3`。删除保护合入 `22d31ee`。同一成员并发保存修复从原审核登记 `03bcbe3` 开始。接续卡与本记录随后单独提交。审核时用 `git diff --name-status 6dc2948 HEAD` 及 `git diff 6dc2948 HEAD` 核对交审版本的全部 30 个文件，包括新增文件。交接单自 `808b769` 起未变。
 
 - 引导与导航见 `src/navigation/{AppNavigator,FirstSetup,MemberPicker}.tsx` 和 `src/screens/{WelcomeScreen,SetupScreen,ProfileScreen,TodayScreen}.tsx`。使用本机是否已有个人档案判断首次使用。入口、同意、续填、成员切换与单人删除均通过真实界面操作。
-- 本机存储见 `src/store/{body,family,local}.ts`。首人沿用原键，其他成员按独立 ID 使用各自的记录和分片。按最近选中的成员恢复。换人重建导航，避免把旧成员的临时页面、反馈和回调带到下一人。没有新增权限、账号、同步、密码或训练与营养规则。
+- 本机存储见 `src/store/{body,family,local,concurrent,reload}.ts`。首人沿用原键，其他成员按独立 ID 使用各自的记录和分片。按最近选中的成员恢复。换人重建导航，避免把旧成员的临时页面、反馈和回调带到下一人。没有新增权限、账号、同步、密码或训练与营养规则。
 - 新增 `tests/family-integrity.spec.cjs`、`tests/family-storage.test.cjs`、`tests/family.spec.cjs` 与共享示例入口 `tests/preview.cjs`。适配 `app`、`storage`、`food-library`、`motion` 及 `p0-{coach,daily,metrics,privacy,profile,rollover}` 的 Web 用例。原主图加载检查改为训练日与休息日无大图、首屏课程、动作入口和余量检查。文档为根目录 README、PLAN 及本任务交接和实测记录。
 
-## 集成验证
+## 同一成员在不同窗口保存
+
+原审核窗在 `57f2762` 确认双页新增、损坏档案和删除并发三项已修复。新增阻断与独立复现记录见 `03bcbe3`。用户决定修复同一成员并发保存、保留停练拦截并交新窗全量审核。原窗已复核两次，无豁免，未改变产品规格。
+
+**修前。** 两页打开乙，向教练发送「运动时胸闷」与打卡饮水。独立审核在已记一组的 8 轮中均发现风险丢失和训练分片缺失。集成区用原实现分别测试同刻、先打卡和先停练，包含未开练及禁用 Web Locks 的情况。8 组都未能同时保住两项修改。先打卡时可读到 `risk: null` 和仍在进行的课程。
+
+**修复。** 一个窗口持有写入权。另一窗口写入前，浏览器等待旧窗口停止写入，核对成员是否变更及当前记录版本。仅在同一档案内，按日期和习惯保留打卡，并在最新训练记录上沿用原停练逻辑。旧页收到同一成员的停练通知也会显示拦截，通知不能解锁。冲突的改名等操作显示未保存，重试不能覆盖其他人的记录。原生端将同一进程的普通保存排队。未改安全信号判断或医疗阈值。
+
+**刷新与隔离。** 普通编辑每次都等异步事务的中间版本会丢掉连续输入的末尾。改为交接写入权后，后开的一页首次打卡立刻刷新仍有 6/6 次丢失。最终实现只在离开页面时为尚在交接中的编辑尝试暂存改动字段。暂存在本标签页的 `sessionStorage`，不作为档案索引。下次读取即清除，只在刷新且成员 ID 和切换版本相符时恢复。原记录版本已变时只补打卡和新停练。关闭标签页、临时存储不可用或写满时不保证恢复在途修改。IndexedDB 仅保存写入标记与版本，无法使用时允许读取，阻止不安全的写入。
+
+**入库回归。** `tests/family-integrity.spec.cjs` 增加 12 项，含交换上报页、无通知的旧页、另一页即时显示停练、刷新恢复以及逐个核对分片、组数和甲的原值。`tests/family-storage.test.cjs` 增加 3 项，覆盖两种写入顺序、连续打卡、另一页新记训练组、改名冲突和删除后同名重建。
+
+## 本次集成验证（7f1ef00）
+
+| 本地操作 | 干净工作树 body-family-reaudit | 父工作区 Body |
+| --- | --- | --- |
+| 依赖 | `npm.cmd ci --offline --no-audit --no-fund` 成功 | 沿用原依赖 |
+| `npm.cmd run check` | 版本、类型与 81/81 项单测通过 | 版本、类型与 84/84 项单测通过 |
+| `npm.cmd run build:web -- --max-workers 2` | 成功 | 成功 |
+| `npm.cmd run test:web -- --workers 3` | 18084 端口 Chrome 89/89 | 额外指定 `--config .expo/family.cjs`，18260 端口 Chrome 89/89 |
+| `expo.cmd export -p android -p ios --output-dir .expo/family-concurrent-native --max-workers 2` | Android、iOS 各一份 | Android、iOS 各一份 |
+
+使用本地 Expo，`EXPO_OFFLINE=1`。两区日志见 `.expo/family-concurrent-{check,build,test,native}.log`。干净区为 0.2.0，父区另有原 Android 0.2.1 改动与 3 项升级测试。父区检查通过 `git diff --check 6dc2948..7f1ef00`、本轮 7 份代码与测试的 Prettier 校验和原 Android 差异比对。两区实测均只用虚构资料。
+
+- 额外对 `tests/family-integrity.spec.cjs` 使用 `--fully-parallel -g 同人并发保存 --repeat-each 3`，10 组共 30 次通过，见父区 `.expo/family-concurrent-stop-test.log`。
+- 父区两种 Web Locks 环境各 28 轮删除并发，56 轮均可重开。其中 48 轮删除完成并且没有残留档案，8 轮先保存饮水并阻止过期删除。另验单窗打卡、填入草稿、逐字输入、切回原页与后开页首次打卡，每种环境各项 12 次，120 次立即刷新均恢复最后修改。日志见 `.expo/family-same-{pair,first,only,refresh,remove-reload,remove-reload-keys,refresh-owner,reader}-{locks,fallback}.log`。
+- 三页轮流写入、旧页重复删除、无 IndexedDB 只读、320 像素错误与放弃入口通过。重新生成并离线核验 15 个界面预览。系统大字号、真机安装升级、跨设备与正式发布未验证。
+
+## 上一版集成验证（22d31ee）
 
 | 本地操作 | 干净工作树 body-family-review | 父工作区 Body |
 | --- | --- | --- |
