@@ -85,7 +85,7 @@ function DiscardDraft({
           {hasDraft && <Hint>这次填写的草稿会被删除，已建好的档案不会受影响。</Hint>}
           {error && (
             <Text accessibilityRole="alert" style={{ color: C.red }}>
-              无法返回原档案，请检查本机存储后重试。
+              无法返回原档案，请检查本机存储和其他窗口的更改。重新打开时只会恢复已保存的资料。
             </Text>
           )}
           <Button label="继续填写" onPress={motion.close} disabled={busy} />

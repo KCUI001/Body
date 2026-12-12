@@ -114,6 +114,7 @@ export function MemberPicker({ side, setup }: { side: boolean; setup: () => void
 function MemberList({ list, setup, close }: { list: Member[]; setup: () => void; close: () => void }) {
   const motion = useDialog(close);
   const { activeId, beginMember, switchMember, switching, demo, draft, unsaved } = useBody();
+  const currentName = list.find((member) => member.id === activeId)?.label;
   const [error, setError] = useState(false);
   const busy = switching || motion.closing;
   async function select(id?: string) {
@@ -137,6 +138,13 @@ function MemberList({ list, setup, close }: { list: Member[]; setup: () => void;
             <X size={20} color={C.muted} />
           </Tap>
         </View>
+        {(error || unsaved) && (
+          <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 15, lineHeight: 22 }}>
+            {unsaved
+              ? '有记录尚未保存，请关闭列表并重试保存。'
+              : '未能打开档案。当前仍在使用「' + currentName + '」。请检查档案是否完整或已在其他窗口更改。'}
+          </Text>
+        )}
         <ScrollView contentContainerStyle={{ gap: 6 }}>
           {list.map((member) => {
             const current = member.id === activeId;
@@ -175,11 +183,6 @@ function MemberList({ list, setup, close }: { list: Member[]; setup: () => void;
               ? '先建立自己的档案，再添加家人。示例记录不会带入。'
               : '每个人的记录分开保存。使用这台设备的人都能切换查看，请先征得家人同意。'}
           </Hint>
-          {(error || unsaved) && (
-            <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 15, lineHeight: 22 }}>
-              {unsaved ? '有记录尚未保存，请关闭列表并重试保存。' : '未能打开档案，请检查本机存储后重试。'}
-            </Text>
-          )}
         </ScrollView>
       </Card>
     </Dialog>

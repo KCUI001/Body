@@ -78,6 +78,7 @@ export default function SetupScreen({
   const { draft, demo, profile, patch, activate, legacy, unsaved, retry, metrics } = useBody();
   const finishing = React.useRef(false);
   const creating = demo || adding;
+  const needsSave = adding && unsaved;
   const [consent, setConsent] = useState(!creating || (!!draft && !legacy));
   const [error, setError] = useState('');
   const { width, fontScale } = useWindowDimensions();
@@ -96,7 +97,7 @@ export default function SetupScreen({
     pane.current?.scrollTo({ y: 0, animated: false });
   };
   function next(skip = false) {
-    if (useBody.getState().switching) return;
+    if (useBody.getState().switching || needsSave) return;
     let nextP = { ...p, skipped: p.skipped.filter((i) => i !== step) };
     if (step === 0) {
       for (const field of Object.keys(range) as Field[]) {
@@ -194,7 +195,7 @@ export default function SetupScreen({
                   <Text style={[s.label, { color: C.blue }]}>
                     {adding ? '家人档案' : steps[step]}　{step + 1} / {steps.length}
                   </Text>
-                  <Link label="跳过这一步" onPress={() => next(true)} />
+                  {!needsSave && <Link label="跳过这一步" onPress={() => next(true)} />}
                 </View>
                 <View
                   style={[row, { gap: 6 }]}
@@ -215,6 +216,16 @@ export default function SetupScreen({
                   ))}
                 </View>
                 <Title style={{ fontSize: 25, marginVertical: 4 }}>{titles[step]}</Title>
+                {unsaved && (
+                  <View>
+                    <Text accessibilityRole="alert" style={[s.copy, { color: C.red }]}>
+                      {adding
+                        ? '草稿未保存。如果其他窗口也在添加家人，请先核对那里的草稿。检查本机空间后重试，保存成功才能继续。'
+                        : '草稿未写入，请检查本机存储空间。'}
+                    </Text>
+                    <Link label="重试保存草稿" onPress={retry} />
+                  </View>
+                )}
                 {step === 0 && (
                   <>
                     <View style={[row, { gap: 10 }]}>
@@ -363,12 +374,6 @@ export default function SetupScreen({
                     {error}
                   </Text>
                 )}
-                {unsaved && (
-                  <View>
-                    <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>
-                    <Link label="重试保存草稿" onPress={retry} />
-                  </View>
-                )}
                 <View style={[!stacked && row, { gap: 12, marginTop: 4 }]}>
                   {step > 0 && <Button variant="soft" label="上一步" onPress={() => move(step - 1)} />}
                   <Button
@@ -376,6 +381,7 @@ export default function SetupScreen({
                     label={
                       step < 4 ? '下一步' : adding ? '完成家人建档' : creating ? '生成我的计划' : '保存档案'
                     }
+                    disabled={needsSave}
                     onPress={() => next()}
                   />
                 </View>

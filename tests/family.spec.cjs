@@ -171,10 +171,7 @@ test('宽屏同名成员可区分，受限档案不改变另一人的课程或�
   await expect(p.getByText('已暂停训练和饮食建议')).toBeVisible();
 });
 
-test('保存失败不能丢弃当前记录换人，重试后快速切换只切换一次', async ({ page: p }) => {
-  await start(p, '小宁');
-  await add(p);
-  await create(p, '阿岚');
+async function failNextWrite(p) {
   await p.evaluate(() => {
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -185,6 +182,13 @@ test('保存失败不能丢弃当前记录换人，重试后快速切换只切�
       return set.call(this, key, value);
     };
   });
+}
+
+test('保存失败不能丢弃当前记录换人，重试后快速切换只切换一次', async ({ page: p }) => {
+  await start(p, '小宁');
+  await add(p);
+  await create(p, '阿岚');
+  await failNextWrite(p);
   await water(p).click();
   await expect(button(p, '重试保存')).toBeVisible();
   await avatar(p).click();
@@ -193,6 +197,10 @@ test('保存失败不能丢弃当前记录换人，重试后快速切换只切�
   await click(p, '重试保存');
   await expect(button(p, '重试保存')).toHaveCount(0);
   await avatar(p).click();
+  await failNextWrite(p);
+  await click(p, '切换到小宁');
+  await expect(p.getByRole('alert')).toContainText('当前仍在使用「阿岚」');
+  await expect(button(p, '当前档案，阿岚')).toHaveAttribute('aria-selected', 'true');
   await button(p, '切换到小宁').evaluate((el) => {
     el.click();
     el.click();
@@ -233,6 +241,28 @@ test('旧标签页停留在删除确认时，另一页切换成员后不能误�
   await other.close();
 });
 
+test('新增家人最后一步保存失败不能跳过或完成，重试成功后可继续并重开', async ({ page: p }) => {
+  await start(p, '小宁');
+  await add(p);
+  await click(p, '同意并继续');
+  await input(p, '称呼').fill('阿岚');
+  for (let i = 0; i < 4; i++) await click(p, '下一步');
+  await failNextWrite(p);
+  await input(p, '过敏和忌口').fill('花生');
+  await expect(button(p, '重试保存草稿')).toBeVisible();
+  await expect(button(p, '完成家人建档')).toBeDisabled();
+  await expect(button(p, '跳过这一步')).toHaveCount(0);
+  await click(p, '重试保存草稿');
+  await click(p, '完成家人建档');
+  await active(p, '阿岚');
+  await p.reload();
+  await active(p, '阿岚');
+  await tab(p, '我的');
+  await click(p, '编辑档案');
+  for (let i = 0; i < 4; i++) await click(p, '下一步');
+  await expect(input(p, '过敏和忌口')).toHaveValue('花生');
+});
+
 test('为家人填写时存储已满，明确放弃未保存的新增草稿仍可回到原成员', async ({ page: p }) => {
   await start(p, '小宁');
   await add(p);
@@ -245,6 +275,9 @@ test('为家人填写时存储已满，明确放弃未保存的新增草稿仍�
   });
   await click(p, '同意并继续');
   await expect(button(p, '重试保存草稿')).toBeVisible();
+  await expect(p.getByRole('alert')).toContainText('其他窗口也在添加家人');
+  await expect(button(p, '下一步')).toBeDisabled();
+  await expect(button(p, '跳过这一步')).toHaveCount(0);
   await click(p, '取消');
   await click(p, '放弃添加');
   await active(p, '小宁');
