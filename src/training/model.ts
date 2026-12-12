@@ -13,6 +13,7 @@ export type Exercise = {
   unit: '次' | '秒';
   rest: number;
   weight: string;
+  equipment?: Profile['equipment'];
   alternative: string;
   reason: string;
 };
@@ -118,11 +119,15 @@ function movements(p: Profile, day: number): { title: string; order: Pattern[] }
   return { title: day === 0 ? '全身力量训练' : day < 4 ? '背部与臀腿' : '核心与稳定', order };
 }
 
-export function getSession(profile: Profile, data: TrainingData, date: string): Session {
-  const generic = profile.skipped.includes(3);
-  const p: Profile = generic
+function trainingProfile(profile: Profile): Profile {
+  return profile.skipped.includes(3)
     ? { ...profile, equipment: '徒手', experience: '初学', minutes: Math.min(25, profile.minutes) }
     : profile;
+}
+
+export function getSession(profile: Profile, data: TrainingData, date: string): Session {
+  const generic = profile.skipped.includes(3);
+  const p = trainingProfile(profile);
   const log = data.logs[date];
   const done = log?.sets.length ?? 0;
   const rest = (note: string, title = '休息日'): Session => ({
@@ -182,7 +187,7 @@ export function getSession(profile: Profile, data: TrainingData, date: string): 
     generic ? '还没确认健康限制，暂用入门徒手安排。请先补齐档案，确认适合运动再开始。' : '',
     restricted ? '已避开涉及' + p.restrictions.join('、') + '部的动作。' : '',
     minutes < p.minutes ? '合适的动作较少，这一课缩短至约 ' + minutes + ' 分钟。' : '',
-    delta ? adjustment?.reason : '',
+    delta ? (delta > 0 ? '根据上次反馈，本课已增加训练量。' : '根据上次反馈，本课已减少训练量。') : '',
   ].join('');
   const exercises = choices.slice(0, count).map((pattern): Exercise => {
     const { moves, rest, muscle } = availablePair(p, pattern)!;
@@ -226,6 +231,77 @@ export function getSession(profile: Profile, data: TrainingData, date: string): 
     completed: false,
     stopped: false,
   };
+}
+
+// This is the same rolling week as the calendar, including any retained activity.
+export function trainingWeek(profile: Profile, data: TrainingData, first: string) {
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const day = addDays(first, i);
+    return { day, ...getSession(profile, data, day) };
+  });
+  const sessions = days.filter((item) => !item.rest && !item.stopped);
+  const planned = sessions.filter((item) => !item.completed);
+  const minutes = sessions.map((item) => item.minutes);
+  const effective = trainingProfile(profile);
+  const key = planKey(profile);
+  const retained = (item: (typeof days)[number]) => item.started && data.logs[item.day]?.planKey !== key;
+  return {
+    days,
+    count: sessions.length,
+    completed: sessions.length - planned.length,
+    stopped: days.filter((item) => item.stopped).length,
+    min: minutes.length ? Math.min(...minutes) : 0,
+    max: minutes.length ? Math.max(...minutes) : 0,
+    equipment: [...new Set(planned.flatMap((item) => item.exercises.map((x) => x.equipment ?? '徒手')))],
+    shortened: sessions.some((item) => !retained(item) && item.minutes < effective.minutes),
+    unavailable: days.filter((item, i) => item.rest && schedule[profile.days]?.includes(i)).length,
+    retained: days.some(retained),
+  };
+}
+
+// One cycle covers every weekday. If an existing record occupies a slot (e.g.
+// after a clock change), continue until we see a full cycle free of such records.
+function upcomingSession(profile: Profile, data: TrainingData, after: string) {
+  const first = after < profile.start ? profile.start : addDays(after, 1);
+  for (let date = first, days = 0; days < 7; date = addDays(date, 1)) {
+    const session = getSession(profile, data, date);
+    if (session.started) {
+      days = 0;
+      continue;
+    }
+    if (session.exercises.length) return { date, ...session };
+    days++;
+  }
+}
+
+export function trainingFeedback(profile: Profile, data: TrainingData, date: string, today: string) {
+  const log = data.logs[date];
+  if (date !== today || log?.status !== 'finished') return;
+  const next = upcomingSession(profile, data, date);
+  if (!next) return { reason: '当前没有可安排的训练。请先咨询专业人员。' };
+
+  const generic = profile.skipped.includes(3);
+  const applies = lastLog(data, next.date, planKey(profile)) === log;
+  const adjustment = applies && !generic ? log.adjustment : undefined;
+  const adjusted = !!adjustment?.delta && !adjustment.undone;
+  const original = adjusted ? getSession(profile, undoAdjustment(data, date), next.date) : undefined;
+  // All strength movements share a per-set target. Only report units present in this class.
+  const targets = (['次', '秒'] as const).flatMap((unit) => {
+    const exercise = next.exercises.find((x) => x.unit === unit);
+    if (!exercise) return [];
+    const before = original?.exercises.find((x) => x.unit === unit);
+    return [{ exercise, before }];
+  });
+  let reason = adjustment?.reason ?? '维持原计划。';
+  if (generic) reason = '健康限制尚未确认，通用计划暂不调量。请先补齐档案，确认适合运动再开始。';
+  else if (!applies) reason = '档案或训练记录有变化，下次按最新计划安排。';
+  else if (adjusted) {
+    reason =
+      adjustment.delta > 0
+        ? '连续两次都轻松完成，已增加下次训练量。'
+        : '最近两次比较吃力或没做完，已减少下次训练量。';
+  }
+  return { next, targets, adjusted, reason };
 }
 
 export function pending(session: Session) {
