@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import { C } from '../ui';
 import type { series } from './model';
@@ -17,7 +17,6 @@ function runs(points: Points) {
   return groups;
 }
 
-const axis = 44;
 const bottom = 148;
 const yStep = 32;
 
@@ -31,6 +30,7 @@ export default function Trend({
   onSelect: (i: number) => void;
 }) {
   const [width, setWidth] = useState(0);
+  const fontScale = Math.min(useWindowDimensions().fontScale, 2);
   const values = points.map((p) => p.value).filter((n): n is number => n !== undefined);
   if (!values.length) return null;
   const min = Math.min(...values);
@@ -38,7 +38,11 @@ export default function Trend({
   const step = [0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].find((d) => d * 3 >= max - min) ?? 200;
   const low = Math.max(0, Math.floor(((min + max) / 2 - step * 2) * 10) / 10);
   const last = points.length - 1;
-  const dx = Math.max(1, (width - axis - 12) / last);
+  // Reserve room for the largest tick and drop the middle date before labels collide.
+  const axis = Math.ceil(48 * fontScale);
+  const dateWidth = Math.ceil(46 * fontScale);
+  const dateTicks = width - axis > dateWidth * 4 ? [0, Math.floor(last / 2), last] : [0, last];
+  const dx = Math.max(0, (width - axis - 12) / last);
   const x = (i: number) => axis + dx * i;
   const y = (n: number) => bottom - ((n - low) * yStep) / step;
   const setIndex = (i: number) => onSelect(Math.max(0, Math.min(last, i)));
@@ -49,7 +53,7 @@ export default function Trend({
       onPress={({ nativeEvent }) => {
         // RN Web delivers a click event while native platforms use touch coordinates.
         const px = 'offsetX' in nativeEvent ? Number(nativeEvent.offsetX) : nativeEvent.locationX;
-        if (Number.isFinite(px)) setIndex(Math.round((px - axis) / dx));
+        if (Number.isFinite(px) && dx > 0) setIndex(Math.round((px - axis) / dx));
       }}
       accessibilityRole="adjustable"
       accessibilityLabel="按日期查看测量值"
@@ -62,8 +66,8 @@ export default function Trend({
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => setIndex(active + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
     >
-      <View pointerEvents="none" style={{ height: 198 }}>
-        {width > 0 && (
+      <View pointerEvents="none" style={{ height: 174 + 20 * fontScale }}>
+        {dx > 0 && (
           <>
             <Svg width={width} height={170}>
               <Defs>
@@ -121,17 +125,27 @@ export default function Trend({
                 ),
               )}
             </Svg>
-            {[0, 1, 2, 3, 4].map((i) => (
-              <Text key={i} style={[s.tick, { top: bottom - i * yStep - 9 }]}>
+            {[0, 2, 4].map((i) => (
+              <Text
+                key={i}
+                maxFontSizeMultiplier={2}
+                style={[s.tick, { top: bottom - i * yStep - 10 * fontScale }]}
+              >
                 {Number((low + i * step).toFixed(1))}
               </Text>
             ))}
-            {[0, Math.floor(last / 2), last].map((i) => (
+            {dateTicks.map((i) => (
               <Text
                 key={i}
+                maxFontSizeMultiplier={2}
                 style={[
                   s.tick,
-                  { top: 170, width: 48, textAlign: 'center', left: Math.min(x(i) - 24, width - 48) },
+                  {
+                    top: 170,
+                    width: dateWidth,
+                    textAlign: 'center',
+                    left: Math.min(x(i) - dateWidth / 2, width - dateWidth),
+                  },
                 ]}
               >
                 {points[i].date.slice(5).replace('-', '/')}
@@ -145,5 +159,5 @@ export default function Trend({
 }
 
 const s = StyleSheet.create({
-  tick: { position: 'absolute', color: C.muted, fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  tick: { position: 'absolute', color: C.muted, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
 });

@@ -13,7 +13,7 @@ import {
 import { useBody } from '../store/body';
 import { addDays, today } from '../utils/date';
 import { Bowl } from '../components/Bowl';
-import { between, Button, Card, C, figures, fieldStyle, Hint, Link, row, Tap, Title } from '../ui';
+import { between, Button, Card, C, figures, fieldStyle, Hint, Link, row, Tap } from '../ui';
 import type { Macros } from '../types';
 import { conflict, meals, searchFoods, summary, totals, type Order, type Meal } from './model';
 import { PortionSheet, type Selection } from './PortionSheet';
@@ -36,36 +36,48 @@ const nutrients = [
 const orders: Order[] = ['常用', '热量低', '蛋白质高', '自定义'];
 
 function DailyBudget({ values, targets, rest }: Pick<Props, 'targets' | 'rest'> & { values: Macros }) {
+  const [details, setDetails] = useState(false);
+  const DetailArrow = details ? ChevronUp : ChevronDown;
   const remaining = targets ? targets.kcal - values.kcal : 0;
   return (
     <Card>
-      <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
-        <View>
-          <Text style={s.heading}>
+      <View>
+        <View style={[between, { gap: 8 }]}>
+          <Text style={[s.heading, { flex: 1 }]}>
             {targets ? (remaining < 0 ? '超过参考值 ' : '还剩 ') : '已记录 '}
             <Text style={[figures, { fontSize: 28 }]}>
               {targets ? Math.abs(remaining) : values.kcal}
             </Text>{' '}
             千卡
           </Text>
-          {targets && (
-            <Hint>
-              已摄入 {values.kcal} / {targets.kcal} 千卡
-            </Hint>
-          )}
+          <Tap
+            style={[row, { minHeight: 44, gap: 3 }]}
+            accessibilityLabel="营养明细"
+            accessibilityState={{ expanded: details }}
+            onPress={() => setDetails(!details)}
+          >
+            <Text style={s.details}>{details ? '收起' : '明细'}</Text>
+            <DetailArrow size={17} color={C.blue} />
+          </Tap>
         </View>
-        {targets && <Text style={s.label}>{rest ? '休息日' : '训练日'}</Text>}
+        {targets && (
+          <Hint>
+            {rest ? '休息日' : '训练日'} · 已摄入 {values.kcal} / {targets.kcal} 千卡
+          </Hint>
+        )}
       </View>
       <View style={{ gap: 12 }}>
         {nutrients.map(([key, label, color]) => (
           <View key={key} style={{ gap: 6 }}>
             <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
               <Text style={s.name}>{label}</Text>
-              <Hint>
+              <Text style={s.amount}>
                 {values[key]}
                 {targets && ' / ' + targets[key]} 克
-                {targets && '　剩 ' + Number(Math.max(0, targets[key] - values[key]).toFixed(1)) + ' 克'}
-              </Hint>
+                {details &&
+                  targets &&
+                  '　剩 ' + Number(Math.max(0, targets[key] - values[key]).toFixed(1)) + ' 克'}
+              </Text>
             </View>
             {targets && (
               <View style={s.track}>
@@ -81,11 +93,14 @@ function DailyBudget({ values, targets, rest }: Pick<Props, 'targets' | 'rest'> 
           </View>
         ))}
       </View>
-      {targets && (
-        <Hint>
-          {remaining < 0 ? '偶尔超出没关系，不用刻意少吃。' : ''}
-          {rest ? '比训练日少' : '比休息日多'} 25 克碳水，约 100 千卡。
-        </Hint>
+      {remaining < 0 && <Hint>偶尔超出没关系，不用刻意少吃。</Hint>}
+      {details && (
+        <View style={[s.divider, { paddingTop: 12, gap: 8 }]}>
+          {targets && <Hint>{rest ? '休息日比训练日少' : '训练日比休息日多'} 25 克碳水，约 100 千卡。</Hint>}
+          <Hint>
+            营养值按可食部分估算，非医疗建议。内置数据来自美国农业部 FoodData Central（SR Legacy，2018 年）。
+          </Hint>
+        </View>
       )}
     </Card>
   );
@@ -104,7 +119,7 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
         <Tap style={s.icon} accessibilityLabel="前一天" onPress={() => onDate(addDays(date, -1))}>
           <ChevronLeft color={C.ink} size={21} />
         </Tap>
-        <View style={[row, { gap: 10 }]}>
+        <View style={[row, { flex: 1, flexWrap: 'wrap', justifyContent: 'center', columnGap: 10 }]}>
           <Text style={s.heading}>
             {date === now ? '今天  ' : ''}
             {date.slice(0, 4) !== now.slice(0, 4) && date.slice(0, 4) + '年'}
@@ -118,11 +133,11 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
           disabled={date >= now}
           onPress={() => onDate(addDays(date, 1))}
         >
-          <ChevronRight color={C.ink} size={21} />
+          <ChevronRight color={date >= now ? C.muted : C.ink} size={21} />
         </Tap>
       </View>
       <DailyBudget values={totals(food, date)} targets={targets} rest={rest} />
-      {future && <Hint>这一天还没到。可以先看餐次安排，当天再记饮食。</Hint>}
+      {future && <Hint>可先看安排，当天再记录。</Hint>}
       <Card style={{ gap: 0, paddingVertical: 6 }}>
         {meals.map((meal, index) => {
           const entries = food.log[date]?.[meal] ?? [];
@@ -138,6 +153,9 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
             <View key={meal} style={[s.group, index > 0 && s.divider]}>
               <View style={row}>
                 <MealRow
+                  accessibilityLabel={
+                    !future && entries.length ? `${meal}，${entries.length} 项，${recorded}` : undefined
+                  }
                   accessibilityState={entries.length ? { expanded: open } : undefined}
                   style={[row, { gap: 12, flex: 1 }]}
                   onPress={
@@ -150,12 +168,7 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
                   <View style={{ flex: 1, gap: 2 }}>
                     <View style={[row, { gap: 6 }]}>
                       <Text style={s.heading}>{meal}</Text>
-                      {!!entries.length && (
-                        <>
-                          <Hint>{entries.length} 项</Hint>
-                          <Arrow size={15} color={C.muted} />
-                        </>
-                      )}
+                      {!!entries.length && <Arrow size={18} color={C.muted} />}
                     </View>
                     <Hint>{future ? planned : recorded}</Hint>
                   </View>
@@ -185,10 +198,6 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
           );
         })}
       </Card>
-      <Hint>
-        营养值按可食用部分估算。内置食物数据来自美国农业部 FoodData Central，SR Legacy 2018
-        年版。仅供日常记录，非医疗建议。
-      </Hint>
       {selection && <PortionSheet date={date} selection={selection} close={() => setSelection(undefined)} />}
     </View>
   );
@@ -210,31 +219,32 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
   const results = useMemo(() => searchFoods(food, profile, query, order), [food, profile, query, order]);
   return (
     <Card>
-      <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
-        <Title>
-          记录{meal}
-          {date !== today() && '  ' + date.slice(5).replace('-', '/')}
-        </Title>
+      {date !== today() && (
+        <Text style={s.heading}>
+          补记 {date} {meal}
+        </Text>
+      )}
+      <View style={[row, { flexWrap: 'wrap', gap: 10 }]}>
+        <View style={[row, s.search]}>
+          <Search size={19} color={C.muted} />
+          <TextInput
+            style={[fieldStyle, { flex: 1, minWidth: 0 }]}
+            accessibilityLabel="搜索食物"
+            placeholder="搜索食物"
+            placeholderTextColor={C.muted}
+            value={query}
+            onChangeText={search}
+            maxLength={36}
+          />
+          {!!query && (
+            <Tap accessibilityLabel="清空搜索" onPress={() => search('')} style={s.icon}>
+              <X size={18} color={C.muted} />
+            </Tap>
+          )}
+        </View>
         <Link label="新建食物" onPress={() => setSelection({ meal, name: query.trim() })} />
       </View>
-      <View style={[row, { backgroundColor: C.bg, borderRadius: 12, paddingLeft: 12 }]}>
-        <Search size={19} color={C.muted} />
-        <TextInput
-          style={[fieldStyle, { flex: 1, minWidth: 0 }]}
-          accessibilityLabel="搜索食物"
-          placeholder="搜索食物，如鸡蛋、米饭"
-          placeholderTextColor={C.muted}
-          value={query}
-          onChangeText={search}
-          maxLength={36}
-        />
-        {!!query && (
-          <Tap accessibilityLabel="清空搜索" onPress={() => search('')} style={s.icon}>
-            <X size={18} color={C.muted} />
-          </Tap>
-        )}
-      </View>
-      <View style={[row, { flexWrap: 'wrap', gap: 6 }]}>
+      <View style={[row, { flexWrap: 'wrap', gap: 4 }]}>
         {orders.map((kind) => (
           <Tap
             key={kind}
@@ -248,7 +258,7 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
             <Text
               style={{
                 color: order === kind ? C.blue : C.muted,
-                fontSize: 14,
+                fontSize: 15,
                 fontWeight: order === kind ? '700' : '400',
               }}
             >
@@ -258,15 +268,11 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
         ))}
       </View>
       <View>
-        {!!results.length && <Hint style={{ marginBottom: 8 }}>每 100 克的营养值</Hint>}
+        {!!results.length && <Hint style={{ marginBottom: 8 }}>每 100 克</Hint>}
         {(profile.allergies.length > 0 || profile.diet === 'vegetarian') && (
-          <Hint>常用列表已避开已知忌口。食物名称不能反映全部配料，请核对包装。</Hint>
+          <Hint>常用列表已过滤已知忌口，仍需核对配料表。</Hint>
         )}
-        {!results.length && (
-          <Hint>
-            {query ? '没找到这项食物。' : '这里还没有食物。'}点「新建食物」就能按包装上的营养表添加。
-          </Hint>
-        )}
+        {!results.length && <Hint>{query ? '没找到食物。' : '暂无食物。'}可按包装营养表新建。</Hint>}
         {results.slice(0, limit).map((item) => {
           const note = conflict(item, profile);
           return (
@@ -312,13 +318,23 @@ export default function FoodScreen(props: Props) {
 
 const s = StyleSheet.create({
   heading: { fontSize: 16, fontWeight: '700', color: C.ink },
-  name: { fontSize: 15, color: C.ink },
-  label: { fontWeight: '600', color: C.muted },
-  warning: { fontSize: 14, color: C.red },
+  name: { fontSize: 16, color: C.ink },
+  details: { fontSize: 15, fontWeight: '600', color: C.blue },
+  amount: { fontSize: 15, lineHeight: 23, fontVariant: ['tabular-nums'], color: C.muted },
+  warning: { fontSize: 15, lineHeight: 23, color: C.red },
+  search: { backgroundColor: C.bg, borderRadius: 12, paddingLeft: 12, flexGrow: 1, flexBasis: 150 },
   track: { height: 7, backgroundColor: C.bg, borderRadius: 8, overflow: 'hidden' },
   group: { paddingVertical: 14, gap: 4 },
   divider: { borderTopWidth: 1, borderTopColor: C.line },
-  sort: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, borderRadius: 10 },
+  sort: {
+    minHeight: 44,
+    minWidth: 44,
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    borderRadius: 10,
+  },
   add: {
     backgroundColor: C.pale,
     borderRadius: 22,

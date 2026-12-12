@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react-native';
@@ -18,6 +19,7 @@ import {
   areas,
   checkEntry,
   Draft,
+  Field,
   fields,
   labels,
   latestWeight,
@@ -70,6 +72,8 @@ function MeasurementEditor({
   saved: (day: string, metric: Metric) => void;
 }) {
   const { metrics, profile, patch } = useBody();
+  const { width, fontScale } = useWindowDimensions();
+  const stackFields = Math.min(width - 68, 400) < 200 * fontScale;
   const now = today();
   const [day, setDay] = useState(initial);
   const [draft, setDraft] = useState<Draft>({});
@@ -101,9 +105,9 @@ function MeasurementEditor({
   const valid = validDay(day, now);
   return (
     <Editor title="记录身体数据" close={close}>
-      <View style={between}>
+      <View style={[between, { flexWrap: 'wrap', minHeight: 32 }]}>
         <Text style={s.label}>测量日期</Text>
-        <Link label="回到今天" onPress={() => update(now)} />
+        {day !== now && <Link label="回到今天" onPress={() => update(now)} />}
       </View>
       <View style={[row, { gap: 6 }]}>
         <Tap
@@ -125,7 +129,7 @@ function MeasurementEditor({
                 .replace(/^(\d{4})(\d{1,2})(\d{0,2})$/, (_, y, m, d) => y + '-' + m + (d ? '-' + d : '')),
             )
           }
-          style={[fieldStyle, { flex: 1, textAlign: 'center' }]}
+          style={[fieldStyle, { flex: 1, textAlign: 'center', paddingHorizontal: 4 }]}
           keyboardType="number-pad"
           placeholder="年-月-日"
           placeholderTextColor={C.muted}
@@ -140,22 +144,22 @@ function MeasurementEditor({
           <ChevronRight size={22} color={C.ink} />
         </Tap>
       </View>
-      <Hint>
-        {current ? '只填想修改的项目，留空会保留原值。' : '只填量过的项目，体脂率可用体脂秤的估算值。'}
-      </Hint>
+      <Hint>{current ? '留空保留原值。' : '只填测过的项目。'}</Hint>
       {fields.map((key) => (
-        <View key={key} style={[row, { gap: 12 }]}>
-          <Text style={[s.label, { width: 66 }]}>{labels[key]}</Text>
-          <TextInput
-            accessibilityLabel={labels[key] + '，单位 ' + units[key]}
-            keyboardType="decimal-pad"
-            style={[fieldStyle, { flex: 1 }]}
-            value={draft[key] ?? ''}
-            onChangeText={(text) => update(day, { ...draft, [key]: text })}
-            placeholder={current?.[key] != null ? '原值 ' + current[key] : '选填'}
-            placeholderTextColor={C.muted}
-          />
-          <Text style={{ width: 28, color: C.muted }}>{units[key]}</Text>
+        <View key={key} style={stackFields ? { gap: 6 } : [row, { gap: 12 }]}>
+          <Text style={[s.label, { minWidth: 56 }]}>{labels[key]}</Text>
+          <View style={[row, { gap: 8 }, !stackFields && { flex: 1 }]}>
+            <TextInput
+              accessibilityLabel={labels[key] + '，单位 ' + units[key]}
+              keyboardType="decimal-pad"
+              style={[fieldStyle, { flex: 1 }]}
+              value={draft[key] ?? ''}
+              onChangeText={(text) => update(day, { ...draft, [key]: text })}
+              placeholder={current?.[key] != null ? '原值 ' + current[key] : undefined}
+              placeholderTextColor={C.muted}
+            />
+            <Text style={{ minWidth: 28, fontSize: 15, color: C.muted }}>{units[key]}</Text>
+          </View>
         </View>
       ))}
       {!!notice && <Hint style={{ color: C.red }}>{notice}</Hint>}
@@ -235,11 +239,11 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
         </>
       )}
       {recovered ? (
-        <Hint>保存后会从档案移除该部位的限制。请先确认可以恢复相关训练。</Hint>
+        <Hint>请确认可恢复训练。保存将解除该部位限制。</Hint>
       ) : level === '重度' ? (
         <Hint style={{ color: C.red }}>请先停止运动，尽快就医评估。保存后会暂停计划。</Hint>
       ) : (
-        <Hint>训练计划会避开受限部位，恢复中仍会保留限制。</Hint>
+        <Hint>恢复期间仍会避开受限部位。</Hint>
       )}
       <Button
         label={recovered ? '确认解除限制' : '保存限制'}
@@ -258,11 +262,11 @@ function Recovery() {
   );
   return (
     <Card style={{ gap: 8 }}>
-      <View style={between}>
+      <View style={[between, { flexWrap: 'wrap' }]}>
         <Title>伤病与恢复</Title>
         <Link label="更新限制" onPress={() => setEditing('new')} />
       </View>
-      {!parts.length && <Hint>暂未记录受限部位。有旧伤或动作限制时，在这里更新训练计划。</Hint>}
+      {!parts.length && <Hint>未记录受限部位</Hint>}
       {parts.map((area) => {
         const detail = metrics.recovery?.[area];
         const limited = profile.restrictions.includes(area);
@@ -317,7 +321,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
             <Text style={{ color: 'white', fontSize: 15, fontWeight: '600' }}>记数据</Text>
           </Tap>
         </View>
-        <View style={[row, { borderBottomColor: C.line, borderBottomWidth: 1 }]}>
+        <View style={[row, { flexWrap: 'wrap', borderBottomColor: C.line, borderBottomWidth: 1 }]}>
           {modes.map((key) => (
             <Tap
               key={key}
@@ -346,7 +350,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
                 />
               </>
             ) : (
-              <Hint>{needsHeight ? '还缺身高' : '这段时间没有记录'}</Hint>
+              <Hint>{needsHeight ? '缺少身高' : '暂无记录'}</Hint>
             )}
           </View>
           <View style={[row, { backgroundColor: C.bg, borderRadius: 12, padding: 3 }]}>
@@ -372,19 +376,23 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
               active={points.indexOf(selected)}
               onSelect={(i) => setDay(points[i].date)}
             />
-            <Hint>
-              记录 {measured.length} / {days} 天{measured.length < days ? '，灰色短线代表缺测日' : ''}。
-            </Hint>
+            <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
+              <Hint>
+                已记 {measured.length} / {days} 天
+              </Hint>
+              {measured.length < days && (
+                <View style={[row, { gap: 6 }]}>
+                  <View style={{ width: 2, height: 9, backgroundColor: '#A8B5CA' }} />
+                  <Hint>未记录</Hint>
+                </View>
+              )}
+            </View>
           </>
         ) : needsHeight ? (
           <Button label="去档案填写身高" onPress={onEditProfile} variant="soft" />
-        ) : (
-          <Hint>
-            点「记数据」填{metric === 'bmi' ? '体重' : labels[metric]}。之前测过的数值也可以按日期补录。
-          </Hint>
-        )}
-        {day && day < points[0].date && <Hint>{day} 的记录已保存，可在下方「测量记录」中查看。</Hint>}
-        {metric === 'bmi' && <Hint>身体质量指数（BMI）按当天体重（kg）除以当前身高（米）的平方计算。</Hint>}
+        ) : null}
+        {day && day < points[0].date && <Hint>{day} 已保存，见下方记录。</Hint>}
+        {metric === 'bmi' && <Hint>BMI = 当天体重（kg）÷ 当前身高（m）²</Hint>}
       </Card>
       <Recovery />
       {!!records.length && (
@@ -392,16 +400,23 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
           <Title>测量记录</Title>
           {records.slice(0, count).map((date) => {
             const entry = metrics.entries[date];
+            const recorded = fields.filter((key) => entry[key] != null);
+            const primary = metric !== 'bmi' && entry[metric] != null ? metric : recorded[0];
+            const title = date === now ? '今天' : date;
+            const describe = (key: Field) => labels[key] + ' ' + entry[key] + ' ' + units[key];
             return (
-              <Tap key={date} style={[row, s.record]} onPress={() => setEdit(date)}>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={s.label}>{date === now ? '今天' : date}</Text>
-                  <Hint>
-                    {fields
-                      .filter((key) => entry[key] != null)
-                      .map((key) => labels[key] + ' ' + entry[key] + ' ' + units[key])
-                      .join('　')}
-                  </Hint>
+              <Tap
+                key={date}
+                style={[row, s.record]}
+                onPress={() => setEdit(date)}
+                accessibilityLabel={[title, ...recorded.map(describe)].join('，')}
+              >
+                <View style={[between, { flex: 1, flexWrap: 'wrap', gap: 4 }]}>
+                  <Text style={s.label}>{title}</Text>
+                  <Text style={s.measurement}>
+                    {primary && describe(primary)}
+                    {recorded.length > 1 && <Text style={s.more}> 等 {recorded.length} 项</Text>}
+                  </Text>
                 </View>
                 <ChevronRight size={18} color={C.muted} />
               </Tap>
@@ -435,26 +450,29 @@ const s = StyleSheet.create({
   label: { fontSize: 16, color: C.ink, fontWeight: '600' },
   add: { ...row, paddingHorizontal: 15, gap: 5, borderRadius: 13, minHeight: 44, backgroundColor: C.blue },
   tab: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 44,
+    paddingHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 46,
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
   },
-  tabText: { fontSize: 14, color: C.muted, fontWeight: '500' },
+  tabText: { fontSize: 15, color: C.muted, fontWeight: '500' },
+  measurement: { fontSize: 16, color: C.ink, fontVariant: ['tabular-nums'] },
+  more: { color: C.muted, fontSize: 15 },
   highlight: { color: C.blue, fontWeight: '700' },
   period: {
-    minWidth: 43,
-    minHeight: 36,
+    minWidth: 44,
+    minHeight: 40,
     paddingHorizontal: 6,
     borderRadius: 9,
     justifyContent: 'center',
     alignItems: 'center',
   },
   record: {
-    paddingTop: 12,
-    paddingBottom: 4,
+    paddingVertical: 12,
     borderTopColor: C.line,
     borderTopWidth: 1,
     minHeight: 46,
