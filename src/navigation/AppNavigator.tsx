@@ -330,7 +330,11 @@ function Main({
               )}
               {unsaved && (
                 <Card>
-                  <Hint style={{ color: C.red }}>记录尚未保存到本机，请检查存储空间。</Hint>
+                  <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 15, lineHeight: 23 }}>
+                    记录尚未保存到本机，请检查存储空间。
+                    {Platform.OS === 'web' &&
+                      '如果其他窗口已更改或删除档案，请先核对。重新打开时只会显示已保存的记录。'}
+                  </Text>
                   <Link label="重试保存" onPress={retry} />
                 </Card>
               )}

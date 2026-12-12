@@ -241,6 +241,36 @@ test('旧标签页停留在删除确认时，另一页切换成员后不能误�
   await other.close();
 });
 
+test('删除最后一人后旧页打卡有提示，重建同名档案后旧页重试不串档', async ({ page: p, context }) => {
+  await start(p, '小宁');
+  const old = await context.newPage();
+  await old.goto('/');
+  await active(old, '小宁');
+  await p.bringToFront();
+  await tab(p, '我的');
+  await click(p, '删除当前档案');
+  await click(p, '确认永久删除');
+  await expect(button(p, '开始建档')).toBeVisible();
+  await old.bringToFront();
+  await water(old).click();
+  await expect(old.getByRole('alert')).toContainText('其他窗口已更改或删除档案');
+  await click(old, '重试保存');
+  await expect(button(old, '重试保存')).toBeVisible();
+  expect(await bodyRecords(p)).toEqual([]);
+  await p.bringToFront();
+  await click(p, '开始建档');
+  await create(p, '小宁', '41');
+  await old.bringToFront();
+  await click(old, '重试保存');
+  await expect(button(old, '重试保存')).toBeVisible();
+  await old.reload();
+  await active(old, '小宁');
+  await expect(water(old)).not.toBeChecked();
+  await tab(old, '我的');
+  await click(old, '编辑档案');
+  await expect(input(old, '年龄')).toHaveValue('41');
+});
+
 test('新增家人最后一步保存失败不能跳过或完成，重试成功后可继续并重开', async ({ page: p }) => {
   await start(p, '小宁');
   await add(p);
