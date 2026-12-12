@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { createLocalStore, legacyKey } from './local';
 import { Profile, Risk } from '../types';
 import { today, addDays } from '../utils/date';
 import { profileRisk, diets, goals } from '../utils/calculations';
@@ -45,8 +46,7 @@ type State = Data & {
   erase: () => Promise<boolean>;
   retry: () => void;
 };
-const key = '@body:local:v2';
-const previous = '@fitlife:user_data';
+const local = createLocalStore(AsyncStorage);
 
 export function defaultProfile(): Profile {
   return {
@@ -153,21 +153,21 @@ export function personalData(s: State): Data {
 
 // One writer, including erasure. A late write must never resurrect deleted records.
 let queue = Promise.resolve();
+let deleting = false;
 export const useBody = create<State>((set, get) => {
   function persist() {
     const state = get();
-    if (!state.ready || state.failed || (state.demo && !state.draft)) return;
-    const payload = JSON.stringify({
-      version: 2,
+    if (deleting || !state.ready || state.failed || (state.demo && !state.draft)) return;
+    const snapshot = {
       data: state.demo ? null : personalData(state),
       draft: state.draft,
       paused: state.paused,
-    });
+    };
     queue = queue
       .then(async () => {
-        await AsyncStorage.setItem(key, payload);
+        await local.save(snapshot);
         if (state.legacy && !state.demo) {
-          await AsyncStorage.removeItem(previous);
+          await AsyncStorage.removeItem(legacyKey);
           set({ legacy: false });
         }
         if (get().unsaved) set({ unsaved: false });
@@ -187,15 +187,9 @@ export const useBody = create<State>((set, get) => {
     async hydrate() {
       set({ failed: false, ready: false });
       try {
-        const json = await AsyncStorage.getItem(key);
-        if (json) {
-          const { version, data, draft, paused } = JSON.parse(json);
-          if (
-            version !== 2 ||
-            (!data && !draft) ||
-            (data && (!data.profile || !data.training?.logs || !data.food?.log || !data.metrics?.entries))
-          )
-            throw Error();
+        const saved = await local.read();
+        if (saved) {
+          const { data, draft, paused } = saved;
           set({
             ...(data || example()),
             demo: !data,
@@ -203,10 +197,11 @@ export const useBody = create<State>((set, get) => {
             paused: !!paused,
             ready: true,
             blocked: !!data && (!!data.risk || profileRisk(data.profile)),
-            legacy: !data && !!(await AsyncStorage.getItem(previous)),
+            legacy: !data && !!(await AsyncStorage.getItem(legacyKey)),
           });
+          if (saved.version === 2) persist();
         } else {
-          const old = await AsyncStorage.getItem(previous);
+          const old = await AsyncStorage.getItem(legacyKey);
           set({ legacy: !!old, draft: old ? migrate(JSON.parse(old)) : null, ready: true });
         }
       } catch {
@@ -272,8 +267,10 @@ export const useBody = create<State>((set, get) => {
     },
     retry: persist,
     async erase() {
+      if (deleting) return false;
+      deleting = true;
       try {
-        const deletion = queue.then(() => AsyncStorage.multiRemove([key, previous]));
+        const deletion = queue.then(local.erase);
         queue = deletion.catch(() => {});
         await deletion;
         set({
@@ -290,6 +287,8 @@ export const useBody = create<State>((set, get) => {
         return true;
       } catch {
         return false;
+      } finally {
+        deleting = false;
       }
     },
   };

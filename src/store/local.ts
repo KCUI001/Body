@@ -1,0 +1,255 @@
+import type AsyncStorage from '@react-native-async-storage/async-storage';
+import type { Data, Draft } from './body';
+import type { Food } from '../food/library';
+
+type Storage = Pick<
+  typeof AsyncStorage,
+  'getItem' | 'setItem' | 'getAllKeys' | 'multiSet' | 'multiGet' | 'multiRemove'
+>;
+type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
+type Parts = Record<string, string[]>;
+type Manifest = Snapshot & { version: 3; revision: string; parts: Parts };
+
+export const legacyKey = '@fitlife:user_data';
+const oldKey = '@body:local:v2';
+const head = '@body:local:v3';
+const prefix = head + ':part:';
+// Even three UTF-8 bytes per code unit stay well below an Android CursorWindow row.
+const maxChars = 128 * 1024;
+
+function records(d: Data) {
+  return { meals: d.food.log, sessions: d.training.logs, measurements: d.metrics.entries, habits: d.habits };
+}
+
+function metadata(data: Data | null) {
+  return (
+    data && {
+      ...data,
+      food: { ...data.food, log: {}, custom: [] },
+      training: { ...data.training, logs: {} },
+      metrics: { ...data.metrics, entries: {} },
+      habits: {},
+    }
+  );
+}
+
+// Intern identical nutrition snapshots within a month. IDs alone are not enough:
+// the same food can have different historic nutritional values.
+function encodeMeals(days: Record<string, unknown>) {
+  const ids = new Map<string, number>();
+  const foods: Food[] = [];
+  const log = JSON.stringify(days, (key, value) => {
+    if (key !== 'food') return value;
+    const text = JSON.stringify(value);
+    let id = ids.get(text);
+    if (id === undefined) {
+      id = foods.length;
+      foods.push(value);
+      ids.set(text, id);
+    }
+    return id;
+  });
+  return JSON.stringify({ foods, log });
+}
+
+function decodeMeals(encoded: string) {
+  const { foods, log } = JSON.parse(encoded);
+  return JSON.parse(log, (key, value) => {
+    if (key !== 'food') return value;
+    if (!Number.isInteger(value) || !foods[value]) throw Error('Missing food snapshot');
+    return foods[value];
+  });
+}
+
+// The models replace only the edited day, retaining all unchanged day references.
+function changes(before: Data | null, next: Data | null) {
+  const changed = new Map<string, string | null>();
+  if (!next) return changed;
+  if (before?.food.custom !== next.food.custom) {
+    changed.set('custom', next.food.custom.length ? JSON.stringify(next.food.custom) : null);
+  }
+  const previous = before && records(before);
+  for (const [kind, days] of Object.entries(records(next))) {
+    const old: Record<string, unknown> = previous?.[kind as keyof ReturnType<typeof records>] ?? {};
+    if (days === old) continue;
+    const months = new Map<string, Record<string, unknown>>();
+    const dates = Object.keys(days);
+    for (const date of dates) {
+      if (days[date] !== old[date]) months.set(date.slice(0, 7), {});
+    }
+    for (const date of Object.keys(old)) {
+      if (!(date in days)) months.set(date.slice(0, 7), {});
+    }
+    for (const date of dates) {
+      const rows = months.get(date.slice(0, 7));
+      if (rows) rows[date] = days[date];
+    }
+    for (const [month, rows] of months) {
+      const value = !Object.keys(rows).length
+        ? null
+        : kind === 'meals'
+          ? encodeMeals(rows)
+          : JSON.stringify(rows);
+      changed.set(kind + ':' + month, value);
+    }
+  }
+  return changed;
+}
+
+function validate(s: Snapshot) {
+  const d = s.data;
+  if (
+    (!d && !s.draft) ||
+    (d &&
+      (!d.profile ||
+        !d.training?.logs ||
+        !d.food?.log ||
+        !d.metrics?.entries ||
+        !d.habits ||
+        !Array.isArray(d.food.custom)))
+  ) {
+    throw Error('Invalid Body snapshot');
+  }
+}
+
+// A second tab may be staging a new revision while we open the last committed one.
+function abandoned(key: string) {
+  if (!key.startsWith(prefix)) return false;
+  const created = parseInt(key.slice(prefix.length).split('-')[0], 36);
+  return Date.now() - created > 60_000;
+}
+
+export function createLocalStore(storage: Storage) {
+  let current: Manifest | null = null;
+  let migrating = false;
+  let pendingRemoval: string[] = [];
+
+  async function cleanup() {
+    if (pendingRemoval.length) await storage.multiRemove(pendingRemoval);
+    pendingRemoval = [];
+  }
+
+  async function read() {
+    const json = await storage.getItem(head);
+    if (json === null) {
+      const old = await storage.getItem(oldKey);
+      const snapshot = old === null ? null : JSON.parse(old);
+      if (old !== null) {
+        if (snapshot?.version !== 2) throw Error('Unknown Body version');
+        validate(snapshot);
+      }
+      current = null;
+      migrating = !!snapshot;
+      // Staging may have been interrupted before the manifest was published.
+      pendingRemoval = (await storage.getAllKeys()).filter(abandoned);
+      await cleanup().catch(() => {});
+      return snapshot as (Snapshot & { version: 2 }) | null;
+    }
+    const manifest: Manifest = JSON.parse(json);
+    if (manifest.version !== 3 || !manifest.revision || !manifest.parts || Array.isArray(manifest.parts))
+      throw Error('Invalid manifest');
+    validate(manifest);
+    const keys = Object.values(manifest.parts).flat();
+    if (keys.some((key) => !key.startsWith(prefix))) throw Error('Invalid shard key');
+    const values = new Map(keys.length ? await storage.multiGet(keys) : []);
+    for (const [name, list] of Object.entries(manifest.parts)) {
+      const d = manifest.data;
+      if (!d || !Array.isArray(list) || !list.length || list.some((key) => !values.get(key)))
+        throw Error('Incomplete snapshot');
+      const raw = list.map((key) => values.get(key)).join('');
+      if (name === 'custom') {
+        d.food.custom = JSON.parse(raw);
+        continue;
+      }
+      const [kind, month] = name.split(':');
+      const dest = records(d);
+      const rows = kind === 'meals' ? decodeMeals(raw) : JSON.parse(raw);
+      if (
+        !Object.prototype.hasOwnProperty.call(dest, kind) ||
+        !/^\d{4}-\d\d$/.test(month) ||
+        !Object.keys(rows).length ||
+        Object.keys(rows).some((day) => !day.startsWith(month + '-'))
+      )
+        throw Error('Invalid month');
+      Object.assign(dest[kind as keyof typeof dest], rows);
+    }
+    validate(manifest);
+    current = manifest;
+    migrating = false;
+    const live = new Set(keys);
+    pendingRemoval = (await storage.getAllKeys()).filter(
+      (key) => key === oldKey || (key === legacyKey && !!manifest.data) || (!live.has(key) && abandoned(key)),
+    );
+    await cleanup().catch(() => {});
+    return manifest;
+  }
+
+  async function save(snapshot: Snapshot) {
+    validate(snapshot);
+    const stored = await storage.getItem(head);
+    if (
+      (stored === null ? null : JSON.parse(stored).revision) !== (current?.revision ?? null) ||
+      (migrating && !(await storage.getAllKeys()).includes(oldKey))
+    ) {
+      throw Error('Body data changed in another session');
+    }
+    const revision = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    await cleanup();
+    const parts: Parts = snapshot.data ? { ...current?.parts } : {};
+    const writes: [string, string][] = [];
+    const retired: string[] = snapshot.data ? [] : Object.values(current?.parts ?? {}).flat();
+    for (const [name, json] of changes(current?.data ?? null, snapshot.data)) {
+      if (parts[name]) retired.push(...parts[name]);
+      delete parts[name];
+      if (json === null) continue;
+      const keys: string[] = [];
+      for (let start = 0; start < json.length; ) {
+        let end = start + maxChars;
+        if (/[\uD800-\uDBFF]/.test(json.charAt(end - 1))) end--;
+        const key = prefix + revision + ':' + writes.length;
+        writes.push([key, json.slice(start, end)]);
+        keys.push(key);
+        start = end;
+      }
+      parts[name] = keys;
+    }
+    const next: Manifest = { ...snapshot, version: 3, revision, parts };
+    const json = JSON.stringify({ ...next, data: metadata(next.data) });
+    if (json.length > maxChars) throw Error('Body metadata too large');
+    // Copy-on-write: only the final setItem publishes the new snapshot. Web multiSet
+    // can partially succeed, so never overwrite any currently referenced value.
+    try {
+      if (writes.length) await storage.multiSet(writes);
+      if (migrating && writes.length) {
+        const check = new Map(await storage.multiGet(writes.map(([key]) => key)));
+        if (writes.some(([key, value]) => check.get(key) !== value)) throw Error('Migration check failed');
+      }
+      // AsyncStorage on web settles in microtasks. Keep the commit in the same
+      // event turn, even when the user reloads immediately after a tap.
+      if (writes.length && (await storage.getItem(head)) !== stored)
+        throw Error('Body data changed during save');
+      await storage.setItem(head, json);
+    } catch (error) {
+      pendingRemoval = writes.map(([key]) => key);
+      await cleanup().catch(() => {});
+      throw error;
+    }
+    current = next;
+    if (migrating) retired.push(oldKey);
+    migrating = false;
+    pendingRemoval = retired;
+    await cleanup();
+  }
+
+  async function erase() {
+    const keys = await storage.getAllKeys();
+    await storage.multiRemove(
+      keys.filter((key) => key === head || key === oldKey || key === legacyKey || key.startsWith(prefix)),
+    );
+    current = null;
+    migrating = false;
+    pendingRemoval = [];
+  }
+
+  return { read, save, erase };
+}

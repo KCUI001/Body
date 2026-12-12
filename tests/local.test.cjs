@@ -1,0 +1,188 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createLocalStore, legacyKey } = require('../src/store/local');
+const { demoFood, writeMeal } = require('../src/food/model');
+const { addDays } = require('../src/utils/date');
+
+const old = '@body:local:v2',
+  head = '@body:local:v3';
+const day = '2026-12-12';
+function sample(days = 0) {
+  const food = JSON.parse(JSON.stringify(demoFood(day)));
+  const meals = food.log[day];
+  const habits = {};
+  for (let i = 1; i <= days; i++) {
+    const d = addDays(day, -i);
+    food.log[d] = { ...meals, 晚餐: meals.午餐 };
+    habits[d] = { 睡眠: true };
+  }
+  return {
+    data: {
+      profile: { name: '测试' },
+      training: { logs: { [day]: { sets: [] } }, dismissed: [] },
+      food,
+      metrics: { entries: { [day]: { weight: 59 } }, recovery: {} },
+      habits,
+      hidden: [],
+      risk: null,
+    },
+    draft: null,
+    paused: false,
+  };
+}
+function fake() {
+  const map = new Map();
+  const writes = [];
+  const storage = {
+    getItem: async (k) => map.get(k) ?? null,
+    setItem: async (k, v) => {
+      writes.push([k, v]);
+      map.set(k, v);
+    },
+    getAllKeys: async () => [...map.keys()],
+    multiGet: async (ks) => ks.map((k) => [k, map.get(k) ?? null]),
+    multiSet: async (pairs) => {
+      for (const [k, v] of pairs) await storage.setItem(k, v);
+    },
+    multiRemove: async (keys) => {
+      for (const k of keys) map.delete(k);
+    },
+  };
+  return { map, writes, storage, store: createLocalStore(storage) };
+}
+test('分月存储 • 迁移超过 3 MB 的档案，保留历史营养快照，打卡只写当月习惯和索引', async () => {
+  const { map, writes, storage, store } = fake();
+  const state = sample(1500);
+  const meal = state.data.food.log[day].午餐;
+  state.data.food.log[day] = { 午餐: [...meal, { ...meal[0], food: { ...meal[0].food, kcal: 202 } }] };
+  const json = JSON.stringify({ version: 2, ...state });
+  assert.ok(Buffer.byteLength(json) > 3000000);
+  map.set(old, json);
+  const loaded = await store.read();
+  assert.ok(require('node:util').isDeepStrictEqual(loaded.data, state.data));
+  await store.save(state);
+  assert.equal(map.has(old), false);
+  assert.ok(writes.every(([, v]) => Buffer.byteLength(v) < 400000));
+  assert.ok([...map.values()].reduce((n, v) => n + v.length, 0) < json.length / 2);
+  const restarted = createLocalStore(storage);
+  const result = await restarted.read();
+  assert.ok(require('node:util').isDeepStrictEqual(result.data, state.data));
+  writes.length = 0;
+  const data = { ...result.data, habits: { ...result.data.habits, [day]: { 饮水: true } } };
+  await restarted.save({ ...state, data });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1][0], head);
+  assert.match(writes[0][1], /饮水/);
+  assert.ok(writes[0][1].length < 2000);
+  assert.ok(require('node:util').isDeepStrictEqual((await createLocalStore(storage).read()).data, data));
+});
+test('分月存储 • 删除最后一餐后清理整月分片，跨月补录和超大自定义列表可重启读回', async () => {
+  const { map, storage, store } = fake();
+  const s = sample();
+  s.data.food.custom = Array.from({ length: 3000 }, (_, i) => ({
+    ...s.data.food.log[day].早餐[0].food,
+    name: '🍴' + i,
+  }));
+  await store.save(s);
+  const { parts } = JSON.parse(map.get(head));
+  assert.ok(parts.custom.length > 1);
+  let food = writeMeal(s.data.food, day, '早餐', []);
+  food = writeMeal(food, day, '午餐', []);
+  food = writeMeal(food, '2025-10-02', '早餐', s.data.food.log[day].早餐);
+  const changed = { ...s, data: { ...s.data, food }, paused: true };
+  await store.save(changed);
+  for (const k of parts['meals:2026-12']) assert.equal(map.has(k), false);
+  const read = await createLocalStore(storage).read();
+  assert.equal(read.paused, true);
+  assert.ok(require('node:util').isDeepStrictEqual(read.data, changed.data));
+});
+test('分月存储 • 迁移核对失败时保留 v2，重新尝试后才切换', async () => {
+  const { map, store, storage } = fake();
+  const state = sample(40);
+  const json = JSON.stringify({ version: 2, ...state });
+  map.set(old, json);
+  await store.read();
+  const multi = storage.multiGet;
+  storage.multiGet = async () => [];
+  await assert.rejects(store.save(state), /Migration/);
+  assert.deepEqual([...map], [[old, json]]);
+  storage.multiGet = multi;
+  await store.save(state);
+  assert.equal(map.has(old), false);
+  assert.deepEqual((await store.read()).data, state.data);
+});
+test('分月存储 • 只写了一部分或更新索引失败时，旧版仍然完整，重试可恢复', async () => {
+  for (const failAt of [2, 4]) {
+    const { map, storage, store } = fake();
+    const s = sample(90);
+    await store.save(s);
+    const backup = new Map(map);
+    const next = {
+      ...s,
+      data: {
+        ...s.data,
+        habits: { ...s.data.habits, [day]: { 饮水: true }, '2026-10-01': {}, '2026-11-01': {} },
+      },
+    };
+    let n = 0;
+    const put = storage.setItem;
+    storage.setItem = async (k, v) => {
+      if (++n === failAt) throw Error('quota');
+      await put(k, v);
+    };
+    await assert.rejects(store.save(next), /quota/);
+    assert.deepEqual(map, backup);
+    assert.deepEqual((await createLocalStore(storage).read()).data, s.data);
+    await store.save(next);
+    assert.deepEqual((await createLocalStore(storage).read()).data, next.data);
+  }
+});
+test('分月存储 • 缺失分片则停止读取，不退回旧档案，删除只影响 Body 的键', async () => {
+  const { map, storage, store } = fake();
+  await store.save(sample());
+  const manifest = JSON.parse(map.get(head));
+  map.delete(manifest.parts['meals:2026-12'][0]);
+  map.set(old, '{}');
+  map.set(legacyKey, '{}');
+  map.set(head + ':part:orphan', 'interrupted');
+  map.set('unrelated', 'keep');
+  await assert.rejects(createLocalStore(storage).read(), /Incomplete/);
+  assert.equal(map.has(old), true);
+  await store.erase();
+  assert.deepEqual([...map], [['unrelated', 'keep']]);
+});
+test('分月存储 • 写入分片时另一标签页删除已有档案，不得再次发布', async () => {
+  const { map, storage, store } = fake();
+  await store.save(sample());
+  const write = storage.multiSet;
+  storage.multiSet = async (rows) => {
+    await write(rows);
+    await createLocalStore(storage).erase();
+  };
+  await assert.rejects(store.save(sample(7)), /changed during save/);
+  assert.equal(map.size, 0);
+});
+
+test('分月存储 • 迁移提交前另一标签页删除档案，不得重新写回', async () => {
+  const { map, storage, store } = fake();
+  const s = sample();
+  map.set(old, JSON.stringify({ version: 2, ...s }));
+  await store.read();
+  await createLocalStore(storage).erase();
+  await assert.rejects(store.save(s), /another session/);
+  assert.equal(map.size, 0);
+});
+
+test('分月存储 • 草稿续填、切换个人档案和过期标签页保护', async () => {
+  const { map, storage, store } = fake();
+  const draft = { data: null, draft: { step: 2, profile: { name: '测试' } }, paused: false };
+  await store.save(draft);
+  const tab = createLocalStore(storage);
+  assert.deepEqual((await tab.read()).draft, draft.draft);
+  await store.save(sample());
+  await assert.rejects(tab.save(draft), /another session/);
+  await tab.read();
+  await store.erase();
+  await assert.rejects(tab.save(sample()), /another session/);
+  assert.equal(map.size, 0);
+});
