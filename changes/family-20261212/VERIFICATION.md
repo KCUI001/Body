@@ -4,11 +4,36 @@
 
 ## 版本与范围
 
-从 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa` 到业务提交 `7f1ef007e5b2053d3d506a52504198d3f4e1b25a`。三条 Orca 子线从 `808b76976d7e370cdf0016f469f51cacfd2eba6a` 开始，建档 `dffae23`、今日 `4e3adf4`、存储 `18466fe`，均已本地提交并交权。存储工作区补交 `a36e6d7`、`e8c1104`，集成区补上错误提示与交互回归 `ffc36c3`。删除保护合入 `22d31ee`。同一成员并发保存修复从原审核登记 `03bcbe3` 开始。接续卡与本记录随后单独提交。审核时用 `git diff --name-status 6dc2948 HEAD` 及 `git diff 6dc2948 HEAD` 核对交审版本的全部 30 个文件，包括新增文件。交接单自 `808b769` 起未变。
+从 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa` 到业务提交 `6545586b7925641445a3142e8e967ee0d633144c`。三条 Orca 子线从 `808b76976d7e370cdf0016f469f51cacfd2eba6a` 开始，建档 `dffae23`、今日 `4e3adf4`、存储 `18466fe`，均已本地提交并交权。存储工作区补交 `a36e6d7`、`e8c1104`，集成区补上错误提示与交互回归 `ffc36c3`。删除保护合入 `22d31ee`。`7f1ef00` 修复同一成员停练和打卡并发。新审核窗在 `b87241b` 登记两项阻断，用户明确要求修复后交回该窗复核。接续卡与本记录随后单独提交。审核时用 `git diff --name-status 6dc2948 HEAD` 及 `git diff 6dc2948 HEAD` 核对交审版本的全部 32 个文件，包括新增文件。交接单自 `808b769` 起未变。
 
 - 引导与导航见 `src/navigation/{AppNavigator,FirstSetup,MemberPicker}.tsx` 和 `src/screens/{WelcomeScreen,SetupScreen,ProfileScreen,TodayScreen}.tsx`。使用本机是否已有个人档案判断首次使用。入口、同意、续填、成员切换与单人删除均通过真实界面操作。
-- 本机存储见 `src/store/{body,family,local,concurrent,reload}.ts`。首人沿用原键，其他成员按独立 ID 使用各自的记录和分片。按最近选中的成员恢复。换人重建导航，避免把旧成员的临时页面、反馈和回调带到下一人。没有新增权限、账号、同步、密码或训练与营养规则。
+- 本机存储见 `src/store/{body,family,local,concurrent,reload}.ts`。首人沿用原键，其他成员按独立 ID 使用各自的记录和分片。按最近选中的成员恢复。换人重建导航，避免把旧成员的临时页面、反馈和回调带到下一人。没有新增权限、账号、跨设备同步、密码或训练与营养规则。
 - 新增 `tests/family-integrity.spec.cjs`、`tests/family-storage.test.cjs`、`tests/family.spec.cjs` 与共享示例入口 `tests/preview.cjs`。适配 `app`、`storage`、`food-library`、`motion` 及 `p0-{coach,daily,metrics,privacy,profile,rollover}` 的 Web 用例。原主图加载检查改为训练日与休息日无大图、首屏课程、动作入口和余量检查。文档为根目录 README、PLAN 及本任务交接和实测记录。
+
+## 跨窗口限制、疼痛详情和暂停
+
+`b8a5ecd` 全量审核已通过此前四项阻断。新增问题、复现和审核窗定位保存在 `b87241b:PLAN.md`。未改产品范围、授权开关含义、受限动作规则或严重程度判断。
+
+**修前复现**　两页使用同一虚构成员，分别在有、无 Web Locks 下检查另一页先记一组再报重度膝部限制、先存肩部限制再报剧烈膝痛，以及暂停后的正常通知、屏蔽通知和立即刷新。父区最初 10 项均失败，见 `.expo/family-protections-before-test.log`。修好写入后另查未刷新的另一页，4 项仍只见停练而无膝部详情，见 `.expo/family-live-knee-before-test.log`。
+
+**限制与停练**　`src/metrics/BodyScreen.tsx` 和 `src/training/SessionScreen.tsx` 将限制、停练和疼痛记录一次提交。并发写入时只将这次报告的部位和停练动作应用到最新档案，保留另一页已存的肩部限制和已记的组数。无法完整合并时显示未保存，避免后一次停练写入盖掉失败提示。另一页即时拦截训练，在没有在途或未保存修改时核对同一版本并读取完整详情。
+
+**暂停**　切换暂停状态时更新档案版本标记。收到通知的同档页面关闭旧表单，旧回调失效。未收到通知时，写入和刷新恢复也要核对标记，暂停后重新启用不会让旧打卡重新生效。旧 v3 档案无需预先改写，成员权限互不影响。
+
+**回归**　新增 3 项存储单测及 16 项 Chrome 双页用例。核对膝部受限、肩部原记录、剧烈膝痛、停练和原有组数，检查另一页无需刷新即可见详情。模拟写满后原值保留且可重试，立即刷新不丢详情。首人和新增成员均覆盖暂停，旧页打卡不进入档案或导出，显式重新启用后可正常记录。
+
+## 本次集成验证（6545586）
+
+| 本地操作 | 干净工作树 body-family-reaudit | 父工作区 Body |
+| --- | --- | --- |
+| `npm.cmd run check` | 版本、类型及 84/84 项单测通过 | 版本、类型及 87/87 项单测通过 |
+| `npm.cmd run build:web -- --max-workers 2` | 成功 | 成功 |
+| `npm.cmd run test:web -- --workers 3` | 18084 端口 Chrome 105/105 | 另加 `--config .expo/family.cjs`，18260 端口 Chrome 105/105 |
+| `expo.cmd export -p android -p ios --output-dir .expo/family-protection-native --max-workers 2` | Android、iOS 各一份 | Android、iOS 各一份 |
+
+两区均为 `EXPO_OFFLINE=1`，沿用本地依赖。日志见各自的 `.expo/family-protection-{check,build,test,native}.log`。已核对 Web 入口与压缩包解压内容，Android 与 iOS 每份清单引用的 9 个文件均存在且非空。干净区为 0.2.0，父区原有 0.2.1 及 3 项 Android 升级测试未提交。两区 `git diff --check 6dc2948..6545586` 通过，原交接单与 `808b769` 相同。9 个返修文件的 Prettier 检查通过。
+
+父区对 `tests/family-integrity.spec.cjs` 另加 `--fully-parallel -g 安全与暂停 --timeout 35000 --repeat-each 3`，16 项各跑三轮，48/48 通过。见 `.expo/family-protection-stress-test.log`。
 
 ## 同一成员在不同窗口保存
 
@@ -22,7 +47,7 @@
 
 **入库回归。** `tests/family-integrity.spec.cjs` 增加 12 项，含交换上报页、无通知的旧页、另一页即时显示停练、刷新恢复以及逐个核对分片、组数和甲的原值。`tests/family-storage.test.cjs` 增加 3 项，覆盖两种写入顺序、连续打卡、另一页新记训练组、改名冲突和删除后同名重建。
 
-## 本次集成验证（7f1ef00）
+## 上次集成验证（7f1ef00）
 
 | 本地操作 | 干净工作树 body-family-reaudit | 父工作区 Body |
 | --- | --- | --- |
