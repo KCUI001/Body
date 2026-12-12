@@ -34,6 +34,7 @@ import { useBody } from '../store/body';
 import { Title, Hint, Button, Link, Card, Tap, C, between, row } from '../ui';
 import { dateLabel, today } from '../utils/date';
 import { targetsFor } from '../utils/calculations';
+import { warnings } from '../utils/safety';
 import { getSession } from '../training/model';
 import TrainingScreen from '../training/TrainingScreen';
 import BodyScreen from '../metrics/BodyScreen';
@@ -153,7 +154,7 @@ function Main({
   const { active } = React.useContext(Motion);
   const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
-  const { profile, training, blocked, demo, draft, paused, unsaved, retry } = useBody();
+  const { profile, training, blocked, demo, draft, paused, unsaved, retry, risk } = useBody();
   const [tab, setTab] = useState<Tab>('今日');
   const [mode, setMode] = useState<Mode>('week');
   const [meal, setMeal] = useState<Meal>();
@@ -182,23 +183,35 @@ function Main({
   };
   const now = useRef(today());
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
     function sync() {
-      const d = today();
+      clearTimeout(timer);
+      const time = new Date();
+      const d = today(time);
       if (d !== now.current) {
+        const wasTraining = mode === 'session' && date === now.current;
         now.current = d;
+        if (wasTraining) {
+          setTab('今日');
+          pane.current?.scrollTo({ y: 0, animated: false });
+          if (!blocked && !paused) notify('日期已变，已按档案更新今日安排。已记的组保留在原日期。');
+        }
         setDate(d);
         setMode('week');
         setMeal(undefined);
         ask(false);
       }
+      // Also recheck after time zone / system clock changes and on return from background.
+      const midnight = new Date(time.getFullYear(), time.getMonth(), time.getDate() + 1);
+      timer = setTimeout(sync, Math.min(15000, midnight.getTime() - time.getTime()));
     }
-    const poll = setInterval(sync, 15000);
+    sync();
     const sub = AppState.addEventListener('change', sync);
     return () => {
-      clearInterval(poll);
+      clearTimeout(timer);
       sub.remove();
     };
-  }, []);
+  }, [date, mode, blocked, paused]);
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => notify(''), 6000);
@@ -330,6 +343,11 @@ function Main({
             keyboardShouldPersistTaps="handled"
           >
             <View style={{ width: '100%', maxWidth: home ? 1112 : 760, gap: 14 }}>
+              {blocked && !paused && !unavailable && (
+                <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
+                  {warnings[risk ?? 'special']}
+                </Text>
+              )}
               {unsaved && (
                 <Card>
                   <Hint style={{ color: C.red }}>记录尚未保存到本机，请检查存储空间。</Hint>
