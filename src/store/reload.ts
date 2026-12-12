@@ -1,12 +1,12 @@
 import type { Data } from './body';
-import { combineHabits, stopActive } from './concurrent';
-import { Snapshot, validateMember } from './local';
+import { applyProtection, combineHabits, protection } from './concurrent';
+import { headFor, Snapshot, validateMember } from './local';
 
 // A reload can destroy the second tab while it is still obtaining write
 // access. Keep only the edits in flight, scoped to this tab, for one reload.
 // Never use this for a failed save, a member transition or a new identity.
 const key = '@body:handover';
-type Target = { id: string; epoch: string; revision: string };
+type Target = { id: string; epoch: string; revision: string; privacyRevision?: string };
 
 export function remember(target: Target, base: Snapshot, next: Snapshot) {
   if (!base.data || !next.data) return;
@@ -17,11 +17,15 @@ export function remember(target: Target, base: Snapshot, next: Snapshot) {
     else Object.assign(changes, { [name]: next.data[name] });
   }
   try {
+    const current = JSON.parse(localStorage.getItem(headFor(target.id)) ?? 'null');
+    if (!current || current.privacyRevision !== target.privacyRevision || current.paused !== base.paused)
+      return;
     sessionStorage.setItem(
       key,
       JSON.stringify({
         ...target,
         changes,
+        protection: protection(base, next),
         ...(base.paused !== next.paused && { paused: next.paused }),
         ...(base.draft !== next.draft && { draft: next.draft }),
       }),
@@ -39,20 +43,23 @@ export function takePending(target?: Target, saved?: Snapshot | null): Snapshot 
     const [nav] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     if (nav?.type !== 'reload' || !saved?.data || !target) return null;
     const edit = JSON.parse(raw);
-    if (edit.id !== target.id || edit.epoch !== target.epoch) return null;
+    if (
+      edit.id !== target.id ||
+      edit.epoch !== target.epoch ||
+      edit.privacyRevision !== target.privacyRevision
+    )
+      return null;
+    if (saved.paused && edit.paused !== false) return null;
     const { habits, ...changes } = edit.changes;
     const same = edit.revision === target.revision;
-    const data = { ...saved.data, ...(same && changes) };
+    if (!same && !edit.protection && !habits && edit.paused !== true) return null;
+    const restored = !same && edit.protection ? applyProtection(saved, edit.protection) : saved;
+    const data = { ...restored.data, ...(same && changes) };
     if (habits) data.habits = combineHabits({}, habits, saved.data.habits);
-    if (!same && changes.risk) {
-      if (data.risk !== 'urgent') data.risk = changes.risk;
-      data.training = stopActive(data);
-    }
-    if (!same && !changes.risk && !habits) return null;
     const result = {
       data,
-      paused: same && 'paused' in edit ? edit.paused : saved.paused,
-      draft: same && 'draft' in edit ? edit.draft : saved.draft,
+      paused: 'paused' in edit ? edit.paused : saved.paused,
+      draft: same && 'draft' in edit ? edit.draft : restored.draft,
     };
     validateMember(result);
     return result;

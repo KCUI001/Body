@@ -8,7 +8,7 @@ export type Storage = Pick<
 >;
 export type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
 type Parts = Record<string, string[]>;
-type Manifest = Snapshot & { version: 3; revision: string; parts: Parts };
+type Manifest = Snapshot & { version: 3; revision: string; privacyRevision?: string; parts: Parts };
 
 export const legacyKey = '@fitlife:user_data';
 export const oldKey = '@body:local:v2';
@@ -282,7 +282,11 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       }
       parts[name] = keys;
     }
-    const next: Manifest = { ...snapshot, version: 3, revision, parts };
+    // A pause followed by a resume must also invalidate outstanding edits
+    // from the previous consent period. Older v3 records need no migration.
+    const privacyRevision =
+      current && current.paused !== snapshot.paused ? revision : current?.privacyRevision;
+    const next: Manifest = { ...snapshot, version: 3, revision, privacyRevision, parts };
     const member = slot && { id, order: slot.order };
     const json = JSON.stringify({ ...next, data: metadata(next.data), member });
     if (json.length > maxChars) throw Error('Body metadata too large');

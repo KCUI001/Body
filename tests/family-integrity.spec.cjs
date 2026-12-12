@@ -207,6 +207,168 @@ test('缺少受限动作列表的目标不会被提升为默认档案，刷新�
 });
 
 const water = (p) => p.getByRole('checkbox', { name: '饮水', exact: true });
+const tab = (p, name) => p.getByRole('tab', { name, exact: true }).click();
+const tap = (p, name) => p.getByText(name, { exact: true }).first().click();
+const shared = async (page, context, locks, silent = false) => {
+  if (!locks)
+    await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+  await setup(page, '甲');
+  const original = await data(page);
+  await begin(page);
+  await setup(page, '乙', true, '60');
+  const other = await context.newPage();
+  if (silent)
+    await other.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation()));
+  await other.goto('/');
+  await active(other, '乙');
+  const head = Object.keys(await data(page)).find(
+    (k) => k.startsWith('@body:member:') && !k.includes(':part:'),
+  );
+  const read = async () => JSON.parse((await data(page))[head]);
+  return { other, original, read };
+};
+
+async function restriction(p, area, severity) {
+  await tab(p, '身体');
+  await tap(p, '更新限制');
+  await tap(p, area);
+  await tap(p, severity);
+}
+
+for (const locks of [true, false]) {
+  const mode = locks ? 'Web Locks' : '无 Web Locks';
+  for (const [pain, extra] of [
+    [false, '正常'],
+    [true, '正常'],
+    [false, '写满重试'],
+    [true, '立即刷新'],
+  ]) {
+    test(`安全与暂停 · ${mode} · ${pain ? '剧烈膝痛与肩部限制' : '重度膝部限制与新记一组'} · ${extra}`, async ({
+      page,
+      context,
+    }) => {
+      const { other, original, read } = await shared(page, context, locks);
+      if (pain) {
+        await press(other, '开始训练');
+        await press(other, '完成本组');
+        await press(other, '结束休息');
+        await tap(other, '疼痛或不适');
+        await tap(other, '膝');
+        await expect
+          .poll(async () => Object.keys((await read()).parts).some((k) => k.startsWith('sessions:')))
+          .toBe(true);
+        await page.bringToFront();
+        await page.reload();
+        await restriction(page, '肩', '轻度');
+        await press(page, '保存限制');
+        await expect.poll(async () => (await read()).data.profile.restrictions).toEqual(['肩']);
+        await other.bringToFront();
+        await tap(other, '剧烈');
+        if (extra === '立即刷新') await other.reload();
+      } else {
+        await restriction(other, '膝', '重度');
+        await page.bringToFront();
+        await press(page, '开始训练');
+        await press(page, '完成本组');
+        await expect
+          .poll(async () => Object.keys((await read()).parts).some((k) => k.startsWith('sessions:')))
+          .toBe(true);
+        await other.bringToFront();
+        const before = await data(page);
+        if (extra === '写满重试') {
+          await other.evaluate(() => {
+            const write = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+              if (k.startsWith('@body:member:') && !k.includes(':part:')) {
+                Storage.prototype.setItem = write;
+                throw new DOMException('Storage full', 'QuotaExceededError');
+              }
+              return write.call(this, k, v);
+            };
+          });
+        }
+        await press(other, '保存限制');
+        if (extra === '写满重试') {
+          await expect(button(other, '重试保存')).toBeVisible();
+          expect(await data(page)).toEqual(before);
+          await press(other, '重试保存');
+          await expect(button(other, '重试保存')).toHaveCount(0);
+        }
+      }
+      await expect.poll(async () => (await read()).data.risk).toBe('injury');
+      const { data: member, parts } = await read();
+      expect(member.profile.restrictions.sort()).toEqual((pain ? ['肩', '膝'] : ['膝']).sort());
+      expect(member.metrics.recovery.膝).toMatchObject({ severity: '重度', phase: '受限' });
+      if (pain) expect(member.metrics.recovery.肩).toMatchObject({ severity: '轻度', phase: '受限' });
+      const saved = await data(page);
+      expect(saved).toMatchObject(original);
+      const keys = Object.entries(parts).find(([name]) => name.startsWith('sessions:'))[1];
+      const [log] = Object.values(JSON.parse(keys.map((k) => saved[k]).join('')));
+      expect(log.status).toBe('stopped');
+      expect(log.sets).toHaveLength(1);
+      if (pain) expect(log.pain).toEqual({ area: '膝', level: '剧烈' });
+      await page.bringToFront();
+      await tab(page, '身体');
+      await expect(page.getByText(/重度.*受限/).first()).toBeVisible();
+      for (const p of [page, other]) {
+        await p.bringToFront();
+        await p.reload();
+        await expect(p.getByText('已暂停训练和饮食建议')).toBeVisible();
+        await tab(p, '身体');
+        await expect(p.getByText(/重度.*受限/).first()).toBeVisible();
+      }
+    });
+  }
+
+  test(`安全与暂停 · ${mode} · 首人后开页暂停，旧表单关闭，重新启用后可正常打卡`, async ({
+    page,
+    context,
+  }) => {
+    if (!locks)
+      await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await setup(page, '甲');
+    await restriction(page, '膝', '重度');
+    const second = await context.newPage();
+    await second.goto('/');
+    await tab(second, '我的');
+    await second.getByLabel('使用本机健康档案').click();
+    await expect(page.getByText('已暂停使用健康档案')).toBeVisible();
+    await expect(button(page, '保存限制')).toHaveCount(0);
+    await second.getByLabel('使用本机健康档案').click();
+    await expect(water(page)).not.toBeChecked();
+    await water(page).click();
+    await page.reload();
+    await expect(water(page)).toBeChecked();
+    expect(JSON.parse((await data(page))['@body:local:v3']).data.profile.restrictions).toEqual([]);
+  });
+
+  for (const scenario of ['通知', '未收到通知', '立即刷新']) {
+    test(`安全与暂停 · ${mode} · 暂停后旧页不能打卡 · ${scenario}`, async ({ page, context }) => {
+      const { other, original, read } = await shared(page, context, locks, scenario !== '通知');
+      await tab(page, '我的');
+      await page.getByLabel('使用本机健康档案').click();
+      await expect.poll(async () => (await read()).paused).toBe(true);
+      const paused = await data(page);
+      if (scenario !== '通知') {
+        await water(other).click();
+        if (scenario === '立即刷新') await other.reload();
+      }
+      await expect(other.getByText('已暂停使用健康档案')).toBeVisible({ timeout: 3000 });
+      await expect(other.getByLabel('问教练')).toHaveCount(0);
+      await expect(water(other)).toHaveCount(0);
+      expect(await data(other)).toEqual(paused);
+      expect(paused).toMatchObject(original);
+      await tab(other, '我的');
+      const [download] = await Promise.all([other.waitForEvent('download'), tap(other, '导出我的数据')]);
+      const exported = JSON.parse(await require('node:fs/promises').readFile(await download.path(), 'utf8'));
+      expect(exported.data.habits).toEqual({});
+      await other.reload();
+      await expect(other.getByText('已暂停使用健康档案')).toBeVisible();
+      expect(await data(other)).toEqual(paused);
+    });
+  }
+}
+
 for (const locks of [true, false]) {
   for (const [trained, order] of [
     [true, '同刻'],

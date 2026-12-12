@@ -187,8 +187,9 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
     if (!part || (!level && !recovered)) return;
     const next = updateRecovery(metrics, profile.restrictions, part, level, state, today());
     motion.submit(() => {
-      patch({ metrics: next.metrics, profile: { ...profile, restrictions: next.restrictions } });
-      if (next.stop) stop(risk === 'urgent' ? 'urgent' : 'injury');
+      const change = { metrics: next.metrics, profile: { ...profile, restrictions: next.restrictions } };
+      if (next.stop) stop(risk === 'urgent' ? 'urgent' : 'injury', change);
+      else patch(change);
     });
   };
   return (

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { firstId, headFor, Snapshot, Storage } from './local';
-import { createFamilyStore, exclusive, Member } from './family';
+import { createFamilyStore, exclusive, Member, PrivacyChanged } from './family';
 import { stopActive } from './concurrent';
 import { remember, takePending } from './reload';
 import { Profile, Risk } from '../types';
@@ -45,7 +45,7 @@ type State = Data & {
   paused: boolean;
   hydrate: () => Promise<void>;
   patch: (delta: Partial<Data & { draft: Draft | null; paused: boolean }>) => void;
-  stop: (risk: Risk) => void;
+  stop: (risk: Risk, changes?: Partial<Pick<Data, 'metrics' | 'profile' | 'training'>>) => void;
   activate: (p: Profile) => void;
   erase: () => Promise<boolean>;
   retry: () => Promise<void>;
@@ -183,12 +183,57 @@ export function createBodyStore(storage: Storage) {
           if (previous.revision !== target.revision && previous.revision !== observed) return;
           if (next.member?.id !== target.id || next.member.order !== (previous.member?.order || 1)) return;
           observed = next.revision;
+          if (next.paused !== previous.paused || next.privacyRevision !== target.privacyRevision) {
+            if (!state.switching) {
+              // Immediately unmount open forms and revoke callbacks. Read
+              // the complete snapshot, not the header with empty shards.
+              const sessionKey = state.sessionKey + 1;
+              inFlight = null;
+              set({ sessionKey, paused: true, switching: true, ready: false });
+              queue = queue
+                .then(() => family.refreshCurrent())
+                .then((saved) => resetPrivacy(saved, sessionKey))
+                .catch(() => set({ switching: false, failed: true, ready: false }));
+            }
+            return;
+          }
           const risk: Risk | undefined = next.data?.risk;
           if (risk && (!state.risk || (risk === 'urgent' && state.risk !== 'urgent'))) {
             const training = stopActive(state);
             if (baseline?.data && !inFlight && !state.unsaved)
               baseline = { ...baseline, data: { ...baseline.data, risk, training } };
             set({ risk, training, blocked: true });
+          }
+          // The header can block immediately but doesn't contain the session
+          // log. Load its exact revision only while this tab has no local edits.
+          if (
+            risk &&
+            JSON.stringify(previous.data?.metrics?.recovery) !== JSON.stringify(next.data.metrics?.recovery)
+          ) {
+            const ticket = sequence;
+            const idle = () =>
+              ticket === sequence &&
+              !inFlight &&
+              !get().unsaved &&
+              !get().switching &&
+              get().sessionKey === state.sessionKey;
+            if (idle())
+              queue = queue
+                .then(async () => {
+                  if (!idle()) return;
+                  const saved = await family.refreshCurrent(next.revision);
+                  if (
+                    !idle() ||
+                    !saved.data?.risk ||
+                    (get().risk === 'urgent' && saved.data.risk !== 'urgent')
+                  )
+                    return;
+                  baseline = saved;
+                  reflect(saved);
+                })
+                .catch(() => {
+                  // A newer publication may have superseded this one. Keep the stop.
+                });
           }
         } catch {
           // Do not apply a malformed external event to the open profile.
@@ -215,6 +260,13 @@ export function createBodyStore(storage: Storage) {
       });
     }
 
+    function resetPrivacy(saved: Snapshot, sessionKey: number) {
+      baseline = saved;
+      inFlight = null;
+      reflect(saved);
+      set({ sessionKey, ...actions(sessionKey), ready: true, switching: false });
+    }
+
     function persist() {
       const state = get();
       if (state.demo && !state.draft) return;
@@ -226,8 +278,9 @@ export function createBodyStore(storage: Storage) {
       const ticket = ++sequence;
       inFlight = snapshot;
       queue = queue
-        .then(() => family.save(snapshot, baseline))
+        .then(() => (get().sessionKey === state.sessionKey ? family.save(snapshot, baseline) : null))
         .then((saved) => {
+          if (!saved || get().sessionKey !== state.sessionKey) return;
           // Queued snapshots were made from our local edits. Keep that base
           // until the last one has been rebased, then reflect the saved data.
           baseline = ticket === sequence ? saved : snapshot;
@@ -239,7 +292,12 @@ export function createBodyStore(storage: Storage) {
             set({ unsaved: false, ...(snapshot.data && { legacy: false }) });
           }
         })
-        .catch(() => {
+        .catch((error) => {
+          if (get().sessionKey !== state.sessionKey) return;
+          if (error instanceof PrivacyChanged) {
+            resetPrivacy(error.saved, state.sessionKey + 1);
+            return;
+          }
           if (ticket === sequence) inFlight = null;
           set({ unsaved: true });
         });
@@ -287,6 +345,7 @@ export function createBodyStore(storage: Storage) {
         set({ switching: true });
         try {
           await queue;
+          if (session !== get().sessionKey) return false;
           // An explicit discard can release the new-member form even when
           // storage is full. Never grant this exception for a saved member.
           if (get().unsaved && !(discardDraft && get().adding && family.pendingId())) return false;
@@ -327,6 +386,7 @@ export function createBodyStore(storage: Storage) {
           if (!live()) return;
           // An unfinished profile edit must not undo later recovery or weight entries.
           const state = get();
+          if (state.paused && (delta.paused !== false || Object.keys(delta).length !== 1)) return;
           if (delta.profile && state.draft && !state.demo) {
             const { weight, restrictions } = delta.profile;
             const weightChanged = weight !== state.profile.weight;
@@ -366,12 +426,18 @@ export function createBodyStore(storage: Storage) {
           if (!state.demo || delta.draft) persist();
           if (starting) queue = queue.then(() => set({ ready: true }));
         },
-        stop(risk) {
+        stop(risk, changes = {}) {
           if (!live()) return;
-          get().patch({ risk, training: stopActive(get()) });
+          // A warning and its supporting details must succeed or fail together.
+          const state = get();
+          state.patch({
+            ...changes,
+            risk: state.risk === 'urgent' ? 'urgent' : risk,
+            training: stopActive({ ...state, ...changes }),
+          });
         },
         activate(profile) {
-          if (!live()) return;
+          if (!live() || get().paused) return;
           const s = get(),
             d = today();
           const base = s.demo ? blank({ ...profile, start: d }) : { ...personalData(s), profile };

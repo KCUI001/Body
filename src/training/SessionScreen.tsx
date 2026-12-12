@@ -419,12 +419,13 @@ function PainForm({ date }: { date: string }) {
     if (!area) return;
     const severity = level === '剧烈' ? '重度' : level === '明显' ? '中度' : '轻度';
     const update = updateRecovery(metrics, profile.restrictions, area, severity, '受限', date);
-    patch({
+    const change = {
       profile: { ...profile, restrictions: update.restrictions },
       metrics: update.metrics,
       training: stopTraining(profile, training, date, { area, level }),
-    });
-    if (update.stop || area === '其他' || level === '明显') stop('injury');
+    };
+    if (update.stop || area === '其他' || level === '明显') stop('injury', change);
+    else patch(change);
   };
   return (
     <Card>
@@ -436,8 +437,7 @@ function PainForm({ date }: { date: string }) {
         variant="danger"
         label="有以上情况，暂停所有计划"
         onPress={() => {
-          patch({ training: stopTraining(profile, training, date, undefined, true) });
-          stop('urgent');
+          stop('urgent', { training: stopTraining(profile, training, date, undefined, true) });
         }}
       />
       <Text style={s.copy}>哪里不舒服？</Text>

@@ -11,6 +11,11 @@ import {
 import { reconcile } from './concurrent';
 
 export type Member = { id: string; name: string };
+export class PrivacyChanged extends Error {
+  constructor(readonly saved: Snapshot) {
+    super('Profile use changed in another window');
+  }
+}
 type Header = { id: string; order: number; name: string | null; raw: string };
 
 // The v3 manifests themselves are the index. A switch republishes just the
@@ -162,6 +167,9 @@ function browserWriter() {
   return {
     open: async () => connection ?? connect(),
     epoch: () => seen?.split(':')[0],
+    observe(revision: string) {
+      if (token === seen?.split(':')[0] + ':' + revision) seen = token;
+    },
     reserve: () => acquire(true),
     async edit() {
       await acquire(false);
@@ -288,6 +296,36 @@ export function createFamilyStore(storage: Storage) {
     return id;
   }
 
+  async function refresh(actual: Header[], revision?: string) {
+    const active = actual[0];
+    if (!writer && generation !== generations.get(storage)) throw Error('Member changed');
+    if (
+      !active ||
+      !rows[0] ||
+      active.id !== rows[0].id ||
+      (active.order || 1) !== (rows[0].order || 1) ||
+      actual.length !== rows.length ||
+      actual.slice(1).some((r, i) => r.raw !== rows[i + 1].raw) ||
+      (revision && JSON.parse(active.raw).revision !== revision)
+    )
+      throw Error('Cannot verify concurrent change');
+    const latest = slot(active.id, active.order || 1);
+    const saved = await latest.read();
+    if (saved?.version !== 3 || saved.revision !== JSON.parse(active.raw).revision)
+      throw Error('Concurrent change while reading');
+    current = latest;
+    rows = actual;
+    writer?.observe(saved.revision);
+    return saved;
+  }
+
+  async function refreshCurrent(revision?: string) {
+    await writer?.open().catch(() => {});
+    const saved = await refresh(await index(storage), revision);
+    await check();
+    return saved;
+  }
+
   async function save(snapshot: Snapshot, base: Snapshot | null) {
     if (pending && rows[0]?.id !== pending) {
       return exclusive(async () => {
@@ -302,26 +340,14 @@ export function createFamilyStore(storage: Storage) {
         (revision && active && revision !== current.snapshot()?.revision) ||
         (!writer && active && active.raw !== rows[0]?.raw)
       ) {
-        if (!writer && generation !== generations.get(storage)) throw Error('Member changed');
-        if (
-          !active ||
-          !rows[0] ||
-          active.id !== rows[0].id ||
-          (active.order || 1) !== (rows[0].order || 1) ||
-          actual.length !== rows.length ||
-          actual.slice(1).some((r, i) => r.raw !== rows[i + 1].raw) ||
-          (revision && JSON.parse(active.raw).revision !== revision)
-        )
-          throw Error('Cannot verify concurrent change');
-        const latest = slot(active.id, active.order || 1);
-        const saved = await latest.read();
-        if (saved?.version !== 3 || saved.revision !== JSON.parse(active.raw).revision)
-          throw Error('Concurrent change while reading');
-        current = latest;
-        rows = actual;
+        const prior = current.snapshot();
+        const saved = await refresh(actual, revision);
+        if (saved.privacyRevision !== prior?.privacyRevision || saved.paused !== prior?.paused)
+          throw new PrivacyChanged(saved);
       }
       await check();
       const latest = current.snapshot();
+      if (latest?.paused && (!base?.paused || snapshot.paused)) throw new PrivacyChanged(latest);
       if (
         latest &&
         (base?.data !== latest.data || base?.draft !== latest.draft || base?.paused !== latest.paused)
@@ -389,8 +415,8 @@ export function createFamilyStore(storage: Storage) {
     const epoch = writer?.epoch();
     const snapshot = current.snapshot();
     if (epoch === undefined || !snapshot?.data || !rows[0] || pending) return;
-    return { id: rows[0].id, revision: snapshot.revision, epoch };
+    return { id: rows[0].id, revision: snapshot.revision, privacyRevision: snapshot.privacyRevision, epoch };
   }
 
-  return { open, begin, save, select, remove, target, pendingId: () => pending };
+  return { open, begin, save, select, remove, target, refreshCurrent, pendingId: () => pending };
 }

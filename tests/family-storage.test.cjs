@@ -2,7 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBodyStore, defaultProfile, draftFor, personalData } = require('../src/store/body');
 const { createLocalStore, legacyKey, oldKey, headFor } = require('../src/store/local');
-const { recordSet } = require('../src/training/model');
+const { recordSet, stopTraining } = require('../src/training/model');
+const { updateRecovery } = require('../src/metrics/model');
 
 const first = '@body:local:v3';
 const profile = (name) => ({ ...defaultProfile(), name, age: 30, weight: 60 });
@@ -282,6 +283,105 @@ test('冲突的两次改名拒绝覆盖，不能重试到删除后重建的同�
   await stale().retry();
   assert.equal(stale().unsaved, true);
   assert.equal((await open())().risk, null);
+});
+
+function restriction(get, area, level) {
+  const { metrics, profile } = get();
+  const result = updateRecovery(metrics, profile.restrictions, area, level, '受限', profile.start);
+  return { metrics: result.metrics, profile: { ...profile, restrictions: result.restrictions } };
+}
+
+test('重度限制与停练在同一笔写入中失败，重试合入另一页新增的组并同步未完成的改档', async () => {
+  const { open, storage, map } = device();
+  const a = await open();
+  await add(a, '甲');
+  a().patch({ draft: draftFor(profile('修改中的称呼'), 3) });
+  await a().retry();
+  const b = await open();
+  const { profile: p, training } = a();
+  a().patch({ training: recordSet(p, training, p.start, 8, 0) });
+  await a().retry();
+  const before = new Map(map);
+  const write = storage.setItem;
+  let attempts = 0;
+  storage.setItem = async (key, value) => {
+    if (key === first && ++attempts === 1) throw Error('quota');
+    return write(key, value);
+  };
+  b().stop('injury', restriction(b, '膝', '重度'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(b().unsaved, true);
+  assert.equal(attempts, 1);
+  assert.deepEqual(map, before);
+  await b().retry();
+  assert.equal(b().unsaved, false);
+  const saved = (await open())();
+  assert.equal(saved.draft.profile.name, '修改中的称呼');
+  assert.deepEqual(saved.draft.profile.restrictions, ['膝']);
+  assert.deepEqual(saved.profile.restrictions, ['膝']);
+  assert.equal(saved.metrics.recovery.膝.severity, '重度');
+  assert.equal(saved.training.logs[p.start].sets.length, 1);
+  assert.equal(saved.training.logs[p.start].status, 'stopped');
+  assert.equal(saved.risk, 'injury');
+});
+
+test('两页分别更新肩和膝，剧烈膝痛详情与其他限制同时保留且不能覆盖已有紧急停练', async () => {
+  const { open } = device();
+  const a = await open();
+  await add(a, '甲');
+  const { profile: p, training } = a();
+  const progress = recordSet(p, training, p.start, 8, 0);
+  a().patch({ training: stopTraining(p, progress, p.start) });
+  await a().retry();
+  const b = await open();
+  a().stop('urgent', restriction(a, '肩', '轻度'));
+  await a().retry();
+  const pain = { area: '膝', level: '剧烈' };
+  b().stop('injury', {
+    ...restriction(b, '膝', '重度'),
+    training: stopTraining(p, b().training, p.start, pain),
+  });
+  await b().retry();
+  assert.equal(b().unsaved, false);
+  const saved = (await open())();
+  assert.equal(saved.risk, 'urgent');
+  assert.equal(saved.metrics.recovery.肩.severity, '轻度');
+  assert.equal(saved.metrics.recovery.膝.severity, '重度');
+  assert.deepEqual(saved.training.logs[p.start].pain, pain);
+  assert.equal(saved.training.logs[p.start].status, 'stopped');
+});
+
+test('暂停和重新启用都会中止旧队列，旧回调、重试和过期打卡不能越过暂停', async () => {
+  const { open, map } = device();
+  const a = await open();
+  await add(a, '甲');
+  const b = await open();
+  const missedBoth = await open();
+  const prior = b();
+  const habits = { [a().profile.start]: { 饮水: true } };
+  a().patch({ paused: true });
+  await a().retry();
+  const paused = new Map(map);
+  b().patch({ habits });
+  b().patch({ hidden: ['旧页排队'] });
+  await b().retry();
+  assert.equal(b().paused, true);
+  b().patch({ habits });
+  b().activate(profile('不可覆盖'));
+  await b().retry();
+  assert.deepEqual(map, paused);
+  b().patch({ paused: false });
+  await b().retry();
+  const resumed = new Map(map);
+  prior.patch({ habits });
+  missedBoth().patch({ habits });
+  await Promise.all([b().retry(), missedBoth().retry()]);
+  assert.deepEqual(map, resumed);
+  const current = (await open())();
+  assert.equal(current.paused, false);
+  assert.equal(current.profile.name, '甲');
+  assert.deepEqual(current.habits, {});
+  assert.deepEqual(current.hidden, []);
 });
 
 test('旧版先核对，v2 与原有 v3 保持修改草稿、首人名称和原键', async () => {
