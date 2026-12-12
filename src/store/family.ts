@@ -34,11 +34,13 @@ async function index(storage: Storage) {
         !revision ||
         (!data && !draft) ||
         (id !== firstId && !/^m[a-z0-9]+-[a-z0-9]+$/.test(id)) ||
-        (!member ? id !== firstId : member.id !== id || !Number.isSafeInteger(member.order) || order < 1) ||
-        (data && typeof data.profile?.name !== 'string')
+        (!member ? id !== firstId : member.id !== id || !Number.isSafeInteger(member.order) || order < 1)
       )
         throw Error('Invalid member');
-      return { id, order, name: data ? data.profile.name : null, raw };
+      // Use the existing unnamed label for an unreadable inactive profile.
+      // Its full contents must pass validation before it can become active.
+      const name = typeof data?.profile?.name === 'string' ? data.profile.name : '';
+      return { id, order, name: data ? name : null, raw };
     })
     .sort((a, b) => b.order - a.order);
 }
@@ -49,13 +51,45 @@ function membersOf(rows: Header[]) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+// Non-secure browser origins may lack Web Locks. IndexedDB serializes
+// readwrite transactions on the same object store across tabs. The store
+// stays empty: the actual AsyncStorage web reads and writes settle in the
+// request callback's microtasks, before this transaction auto-commits.
+function browserPublication<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('body-publication-lock', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('mutex');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        const tx = db.transaction('mutex', 'readwrite');
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore('mutex').get(0).onsuccess = () => resolve(task());
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
 // Serialize member transitions across supported tabs. Normal writes use the
 // per-session queue and recheck every manifest just before publication.
-export function exclusive<T>(task: () => Promise<T>): Promise<T> {
+let localLock = Promise.resolve();
+export function exclusive<T>(task: () => Promise<T>, publishing = false): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
     return navigator.locks.request('body-local', task);
   }
-  return task();
+  if (publishing && typeof document !== 'undefined') return browserPublication(task);
+  // Native and single-runtime clients can share more than one store.
+  const result = localLock.then(task);
+  localLock = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
 }
 
 export function createFamilyStore(storage: Storage) {
@@ -127,7 +161,15 @@ export function createFamilyStore(storage: Storage) {
     return id;
   }
 
-  async function save(snapshot: Snapshot) {
+  function save(snapshot: Snapshot) {
+    // Until this ID has a manifest, two tabs can both claim the next order
+    // under different keys. Re-read the index *inside* the transition lock
+    // and hold it through the first publication, including retries.
+    if (pending && rows[0]?.id !== pending) return exclusive(() => write(snapshot), true);
+    return write(snapshot);
+  }
+
+  async function write(snapshot: Snapshot) {
     await check();
     await current.save(snapshot);
     if (snapshot.data) {

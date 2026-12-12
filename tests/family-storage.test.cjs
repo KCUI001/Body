@@ -333,3 +333,77 @@ test('分片写入期间另一页删除，提交前反查阻止复活', async ()
   await s().retry();
   assert.equal(map.size, 0);
 });
+
+test('并行首次保存新成员只允许一页发布，另一页重试不能覆盖', async () => {
+  const { open, map } = device();
+  const a = await open();
+  await add(a, '原成员');
+  const b = await open();
+  await Promise.all([a().beginMember(), b().beginMember()]);
+  a().patch({ draft: draftFor(profile('甲')) });
+  b().patch({ draft: draftFor(profile('乙')) });
+  // The form must not accept input that would be lost on immediate reload
+  // while another tab still holds the publication lock.
+  assert.ok(!a().ready && !b().ready);
+  await Promise.all([a().retry(), b().retry()]);
+  assert.ok(a().ready && b().ready);
+  const added = [...map.keys()].filter((key) => key.startsWith('@body:member:'));
+  assert.deepEqual(
+    added.map((key) => JSON.parse(map.get(key)).member.order),
+    [2],
+  );
+  const [lost, won] = a().unsaved ? [a, b] : [b, a];
+  assert.ok(lost().unsaved && !won().unsaved);
+  const backup = new Map(map);
+  await lost().retry();
+  assert.ok(lost().unsaved);
+  assert.deepEqual(map, backup);
+  const reopened = await open();
+  assert.ok(reopened().adding);
+  assert.deepEqual(reopened().draft, won().draft);
+});
+
+test('切换、删除或取消前验证将要打开的成员，损坏时不写入也不丢当前人', async () => {
+  for (const damage of [
+    (d) => delete d.profile.restrictions,
+    (d) => delete d.profile.name,
+    (d) => {
+      d.profile.allergies = {};
+    },
+    (d) => delete d.profile.skipped,
+    (d) => delete d.metrics.recovery,
+    (d) => delete d.training.dismissed,
+    (d) => delete d.hidden,
+  ]) {
+    const { map, open } = device();
+    let s = await open();
+    const a = await add(s, '甲');
+    const b = await add(s, '乙');
+    const damaged = JSON.parse(map.get(first));
+    damage(damaged.data);
+    map.set(first, JSON.stringify(damaged));
+    const before = new Map(map);
+    s = await open();
+    assert.equal(s().activeId, b);
+    assert.equal(await s().switchMember(a), false);
+    assert.equal(await s().erase(), false);
+    assert.deepEqual(map, before);
+    assert.equal((await open())().activeId, b);
+  }
+
+  const { map, open } = device();
+  const s = await open();
+  await add(s, '甲');
+  await s().beginMember();
+  s().patch({ draft: draftFor(profile('待填')) });
+  await s().retry();
+  const bad = JSON.parse(map.get(first));
+  delete bad.data.profile.restrictions;
+  map.set(first, JSON.stringify(bad));
+  const before = new Map(map);
+  const t = await open();
+  assert.ok(t().adding);
+  assert.equal(await t().cancelMember({ discardUnsaved: true }), false);
+  assert.deepEqual(map, before);
+  assert.equal((await open())().draft.profile.name, '待填');
+});

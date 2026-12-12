@@ -165,6 +165,10 @@ export function createBodyStore(storage: Storage) {
   let newId = firstId;
 
   return create<State>((set, get) => {
+    // A new draft can be waiting for another tab even though the original
+    // member has already loaded. Keep actions queued and prevent rehydration.
+    const loaded = () => get().ready || get().adding;
+
     function persist() {
       const state = get();
       if (state.demo && !state.draft) return;
@@ -174,8 +178,8 @@ export function createBodyStore(storage: Storage) {
         paused: state.paused,
       };
       queue = queue
-        // AsyncStorage on web commits in microtasks. An asynchronous Web Lock
-        // here would lose the last keystroke or step on immediate reload.
+        // Keep ordinary edits in microtasks for immediate reload. The family
+        // store locks only the first publication of an additional member.
         .then(() => family.save(snapshot))
         .then(() => {
           if (get().unsaved || (get().legacy && snapshot.data))
@@ -219,7 +223,7 @@ export function createBodyStore(storage: Storage) {
       State,
       'patch' | 'activate' | 'retry' | 'erase' | 'stop' | 'beginMember' | 'cancelMember' | 'switchMember'
     > {
-      const live = () => get().sessionKey === session && get().ready && !get().failed && !get().switching;
+      const live = () => get().sessionKey === session && loaded() && !get().failed && !get().switching;
       async function change(task: () => Promise<Context>, discardDraft = false) {
         if (!live()) return false;
         set({ switching: true });
@@ -291,8 +295,18 @@ export function createBodyStore(storage: Storage) {
             !state.demo && delta.profile && state.profile.name !== delta.profile.name
               ? state.members.map((m) => (m.id === state.activeId ? { ...m, name: next.profile.name } : m))
               : state.members;
-          set({ ...delta, members, blocked: !!next.risk || profileRisk(next.profile) });
+          // Don't expose editable fields while the initial consent write is
+          // waiting for its lock. An immediate reload after typing would lose
+          // edits still queued behind it. On failure show the draft and retry.
+          const starting = state.adding && !state.draft && !!delta.draft;
+          set({
+            ...delta,
+            members,
+            blocked: !!next.risk || profileRisk(next.profile),
+            ...(starting && { ready: false }),
+          });
           if (!state.demo || delta.draft) persist();
+          if (starting) queue = queue.then(() => set({ ready: true }));
         },
         stop(risk) {
           if (!live()) return;
@@ -332,6 +346,7 @@ export function createBodyStore(storage: Storage) {
             blocked: !!base.risk || profileRisk(profile),
             demo: false,
             adding: false,
+            ready: true,
             members,
             activeId,
             paused: false,
@@ -359,12 +374,12 @@ export function createBodyStore(storage: Storage) {
       switching: false,
       sessionKey: 0,
       async hydrate() {
-        if (get().switching || get().ready) return;
+        if (get().switching || loaded()) return;
         set({ failed: false, switching: true });
         try {
-          const loaded = await exclusive(family.open);
-          const migrating = loaded.saved?.version === 2;
-          restore(loaded, get().sessionKey, !migrating);
+          const context = await exclusive(family.open);
+          const migrating = context.saved?.version === 2;
+          restore(context, get().sessionKey, !migrating);
           if (migrating) {
             persist();
             await queue;

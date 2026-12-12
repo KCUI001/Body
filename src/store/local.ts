@@ -119,6 +119,55 @@ function validate(s: Snapshot) {
   }
 }
 
+const isRecord = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
+const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+function validProfile(p: Data['profile']) {
+  return (
+    p &&
+    typeof p.name === 'string' &&
+    typeof p.start === 'string' &&
+    strings(p.restrictions) &&
+    strings(p.allergies) &&
+    Array.isArray(p.skipped) &&
+    p.skipped.every(Number.isInteger) &&
+    [p.age, p.height, p.weight, p.days, p.minutes].every(Number.isFinite) &&
+    [p.gender, p.goal, p.diet, p.experience, p.equipment].every((v) => typeof v === 'string') &&
+    typeof p.special === 'boolean'
+  );
+}
+
+// Check the complete, decoded member before cleanup, changing the default
+// selection or deleting the member we're leaving. Other headers remain
+// listable even if their contents cannot safely be used by the screens.
+function validateMember({ data: d, draft }: Snapshot) {
+  if (
+    draft &&
+    (!validProfile(draft.profile) ||
+      !Number.isInteger(draft.step) ||
+      !draft.numbers ||
+      [draft.numbers.age, draft.numbers.height, draft.numbers.weight].some((v) => typeof v !== 'string'))
+  )
+    throw Error('Invalid member draft');
+  if (!d) return;
+  if (
+    !validProfile(d.profile) ||
+    !strings(d.hidden) ||
+    !strings(d.training.dismissed) ||
+    ![d.food.log, d.training.logs, d.metrics.entries, d.metrics.recovery, d.habits].every(isRecord) ||
+    Object.values(d.training.logs).some((log) => !Array.isArray(log?.sets) || !Array.isArray(log.swaps)) ||
+    Object.values(d.metrics.entries).some((entry) => !isRecord(entry)) ||
+    Object.values(d.food.log).some(
+      (day) =>
+        !isRecord(day) ||
+        Object.values(day).some(
+          (meal) => !Array.isArray(meal) || meal.some((entry) => !isRecord(entry?.food)),
+        ),
+    )
+  )
+    throw Error('Invalid member data');
+}
+
 // A second tab may be staging a new revision while we open the last committed one.
 function abandoned(key: string, prefix: string) {
   if (!key.startsWith(prefix)) return false;
@@ -147,6 +196,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       if (old !== null) {
         if (snapshot?.version !== 2) throw Error('Unknown Body version');
         validate(snapshot);
+        if (slot) validateMember(snapshot);
       }
       current = null;
       migrating = !!snapshot;
@@ -190,6 +240,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       Object.assign(dest[kind as keyof typeof dest], rows);
     }
     validate(manifest);
+    if (slot) validateMember(manifest);
     current = manifest;
     migrating = false;
     const live = new Set(keys);
