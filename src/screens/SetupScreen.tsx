@@ -69,20 +69,23 @@ const toggle = <T,>(list: T[], item: T) =>
 export default function SetupScreen({
   close,
   finish,
+  adding = false,
 }: {
+  adding?: boolean;
   close: () => void;
   finish: (receipt: ProfileReceipt | null) => void;
 }) {
   const { draft, demo, profile, patch, activate, legacy, unsaved, metrics } = useBody();
   const finishing = React.useRef(false);
-  const [consent, setConsent] = useState(!demo || (!!draft && !legacy));
+  const creating = demo || adding;
+  const [consent, setConsent] = useState(!creating || (!!draft && !legacy));
   const [error, setError] = useState('');
   const { width, fontScale } = useWindowDimensions();
   const stacked = width < 360 || fontScale > 1.2;
-  const [allergy, setAllergy] = useState(draft?.profile.allergies.join('、') ?? profile.allergies.join('、'));
   const pane = React.useRef<ScrollView>(null);
-  const d = draft ?? draftFor(demo ? defaultProfile() : profile),
+  const d = draft ?? draftFor(creating ? defaultProfile() : profile),
     { step, profile: p, numbers } = d;
+  const [allergy, setAllergy] = useState(() => p.allergies.join('、'));
   const update = (delta: Partial<Draft>) => {
     setError('');
     patch({ draft: { ...d, ...delta } });
@@ -141,7 +144,7 @@ export default function SetupScreen({
         <ScrollView
           ref={pane}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ padding: 18, alignItems: 'center' }}
+          contentContainerStyle={{ padding: stacked ? 12 : 20, alignItems: 'center' }}
         >
           <View style={{ width: '100%', maxWidth: 610, gap: 20 }}>
             <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
@@ -152,17 +155,23 @@ export default function SetupScreen({
               <Brand size={29} />
             </View>
             {!consent ? (
-              <Card>
+              <Card style={stacked && { padding: 16 }}>
                 <View style={[row, { gap: 10 }]}>
                   <ShieldCheck color={C.blue} size={28} />
-                  <Title style={{ fontSize: 23, flex: 1 }}>{legacy ? '核对旧版档案' : '建立我的档案'}</Title>
+                  <Title style={{ fontSize: 23, flex: 1 }}>
+                    {adding ? '为家人建档' : legacy ? '核对旧版档案' : '建立我的档案'}
+                  </Title>
                 </View>
+                {adding && (
+                  <Text style={s.label}>请先征得家人同意，再替对方填写。每个人的记录分开保存。</Text>
+                )}
                 <Text style={s.copy}>
-                  身体数据、训练条件、健康限制和饮食偏好用于安排训练和估算营养目标。场地可选填，仅供自己记录。
-                  {legacy ? '可先核对旧版资料。' : '示例记录不会带入。'}
+                  波弟会根据身体数据、训练条件、健康限制和饮食偏好，安排训练并估算营养目标。场地选填，只做记录。
+                  {legacy ? '可先核对旧版资料。' : !adding && '示例记录不会带入。'}
                 </Text>
                 <View style={{ gap: 8, backgroundColor: C.bg, padding: 14, borderRadius: 14 }}>
                   <Text style={s.copy}>档案、草稿和记录仅存本机，不上传。可在「我的」导出或删除。</Text>
+                  <Text style={s.label}>共用这台设备的人都能切换档案，查看彼此的记录。</Text>
                   <Hint>数据未单独加密，请勿在共用设备上填写敏感信息。</Hint>
                 </View>
                 <Hint style={{ color: C.ink }}>
@@ -173,25 +182,33 @@ export default function SetupScreen({
                   onPress={() => {
                     setConsent(true);
                     patch({ draft: d });
+                    pane.current?.scrollTo({ y: 0, animated: false });
                   }}
                 />
-                <Link label="先看示例" onPress={close} />
+                {adding && <Button label="取消" variant="soft" onPress={close} />}
               </Card>
             ) : (
-              <Card>
+              <Card style={stacked && { padding: 16 }}>
                 <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
-                  <Text style={s.label}>{step + 1} / 5</Text>
+                  <Text style={[s.label, { color: C.blue }]}>
+                    {adding ? '家人档案' : steps[step]}　{step + 1} / {steps.length}
+                  </Text>
                   <Link label="跳过这一步" onPress={() => next(true)} />
                 </View>
-                <View style={{ ...row, gap: 6 }}>
+                <View
+                  style={[row, { gap: 6 }]}
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="建档进度"
+                  accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}
+                >
                   {steps.map((x, i) => (
                     <View
                       key={x}
                       style={{
-                        flex: 1,
-                        height: 5,
+                        flex: i === step ? 2 : 1,
+                        height: 6,
                         borderRadius: 5,
-                        backgroundColor: i <= step ? C.blue : C.line,
+                        backgroundColor: i === step ? C.blue : i < step ? '#93B8FF' : C.line,
                       }}
                     />
                   ))}
@@ -290,7 +307,7 @@ export default function SetupScreen({
                       value={p.restrictions}
                       onPick={(area) => {
                         if (
-                          !demo &&
+                          !creating &&
                           metrics.recovery[area] &&
                           metrics.recovery[area]?.phase !== '已恢复' &&
                           profile.restrictions.includes(area)
@@ -350,10 +367,15 @@ export default function SetupScreen({
                   {step > 0 && <Button variant="soft" label="上一步" onPress={() => move(step - 1)} />}
                   <Button
                     style={!stacked && { flex: 1 }}
-                    label={step === 4 ? (demo ? '生成我的计划' : '保存档案') : '下一步'}
+                    label={step === 4 ? (creating ? '生成我的计划' : '保存档案') : '下一步'}
                     onPress={() => next()}
                   />
                 </View>
+                {adding && (
+                  <View style={{ alignItems: 'center' }}>
+                    <Link label="取消" onPress={close} />
+                  </View>
+                )}
               </Card>
             )}
           </View>
