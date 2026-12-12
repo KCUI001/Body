@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { View, ImageBackground, Text, StyleSheet, useWindowDimensions } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import {
   ArrowRight,
   Check,
@@ -60,69 +59,74 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
         : t.started
           ? '继续训练'
           : '开始训练';
+  const paused = t.title === '暂停训练' || t.stopped;
+  const stacked = small || enlarged;
+  const primary = now && !t.rest && !ended;
   return (
-    <ImageBackground
-      source={t.rest ? require('../../assets/rest.jpg') : require('../../assets/run.jpg')}
-      style={{
-        backgroundColor: '#092A65',
-        borderRadius: 20,
-        overflow: 'hidden',
-      }}
-      imageStyle={{ borderRadius: 20, width: '100%', height: '100%' }}
-    >
-      <View
-        style={{
-          justifyContent: 'space-between',
-          padding: small ? 20 : 30,
-          minHeight: small ? 194 : 258,
-          gap: small ? 14 : 22,
-        }}
-      >
-        <View style={{ gap: 11, width: enlarged ? '80%' : tiny ? '74%' : '67%' }}>
-          {ended && <Text style={s.white}>{t.completed ? '训练已结束' : '训练已停止'}</Text>}
-          <Text style={{ color: 'white', fontWeight: '800', fontSize: tiny ? 22 : small ? 25 : 34 }}>
-            {t.title}
+    <View style={[!stacked && between, { gap: 16, paddingVertical: small ? 6 : 14, paddingHorizontal: 4 }]}>
+      <View style={{ gap: 9, flexShrink: 1 }}>
+        {ended && (
+          <Text style={[s.detail, { color: t.completed ? C.green : C.red }]}>
+            {t.completed ? '训练已结束' : '训练已停止'}
           </Text>
-          {t.rest ? (
-            <Text style={s.white}>{t.title === '休息日' ? '给身体一点恢复时间。' : t.note}</Text>
-          ) : (
-            <View style={[row, { gap: small ? 10 : 18, flexWrap: 'wrap' }]}>
-              {!ended && (
-                <View style={[row, { gap: 5, maxWidth: '100%' }]}>
-                  <Clock3 size={17} color="#fff" />
-                  <Text style={s.white}>{t.minutes} 分钟</Text>
-                </View>
-              )}
-              <View style={[row, { gap: 5, maxWidth: '100%' }]}>
-                <Layers size={16} color="#fff" />
-                <Text style={s.white}>
-                  {t.started ? t.done + ' / ' + t.total + ' 组' : t.exercises.length + ' 个动作'}
-                </Text>
-              </View>
-            </View>
-          )}
-        </View>
-        <Tap
-          style={[
-            row,
-            {
-              backgroundColor: 'white',
-              alignSelf: 'flex-start',
-              borderRadius: 24,
-              paddingHorizontal: 21,
-              minHeight: 44,
-              gap: 8,
-            },
-          ]}
-          onPress={() => train(!t.rest)}
+        )}
+        <Text
+          accessibilityRole="header"
+          style={{ color: paused ? C.red : C.ink, fontWeight: '800', fontSize: tiny ? 24 : small ? 27 : 31 }}
         >
-          {now && !t.rest && !ended && <Play size={16} color={C.blue} fill={C.blue} />}
-          <Text style={{ color: C.blue, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>{label}</Text>
-        </Tap>
+          {t.title}
+        </Text>
+        {t.rest ? (
+          <Text style={[s.detail, paused && { color: C.red }]}>
+            {t.title === '休息日' ? '给身体一点恢复时间。' : t.note}
+          </Text>
+        ) : (
+          <View style={[row, { gap: 16, flexWrap: 'wrap' }]}>
+            {!ended && (
+              <View style={s.metric}>
+                <Clock3 size={17} color={C.blue} />
+                <Text style={s.detail}>{t.minutes} 分钟</Text>
+              </View>
+            )}
+            <View style={s.metric}>
+              <Layers size={16} color={C.blue} />
+              <Text style={s.detail}>
+                {t.started ? t.done + ' / ' + t.total + ' 组' : t.exercises.length + ' 个动作'}
+              </Text>
+            </View>
+          </View>
+        )}
+        {t.stopped && <Text style={[s.detail, { color: C.red }]}>{t.note}</Text>}
       </View>
-    </ImageBackground>
+      <Tap
+        style={[row, s.action, { backgroundColor: primary ? C.blue : C.pale }]}
+        onPress={() => train(!t.rest)}
+      >
+        {primary && <Play size={16} color="white" fill="white" />}
+        <Text style={{ color: primary ? 'white' : C.blue, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
+          {label}
+        </Text>
+        {!primary && <ArrowRight size={17} color={C.blue} />}
+      </Tap>
+    </View>
   );
 }
+
+function Progress({ fraction, color }: { fraction: number; color: string }) {
+  return (
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: C.bg }}>
+      <View
+        style={{
+          height: 6,
+          borderRadius: 3,
+          backgroundColor: color,
+          width: `${Math.min(100, fraction * 100)}%`,
+        }}
+      />
+    </View>
+  );
+}
+
 function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) {
   const { food, profile, training, demo } = useBody();
   const { small, tiny, enlarged } = useLayout();
@@ -131,10 +135,7 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
   const eaten = totals(food, date);
   const target = targetsFor(profile, getSession(profile, training, date).rest);
   const remaining = target ? target.kcal - eaten.kcal : null;
-  const size = tiny ? 118 : small ? 126 : 150;
   const stackMeals = enlarged || eaten.kcal >= 10000;
-  const showRing = !!target && !stackMeals;
-  const progress = target ? Math.min(1, eaten.kcal / target.kcal) : 0;
   const compactMeal = small && !stackMeals;
   return (
     <Card
@@ -150,22 +151,28 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
           <Title>{date === today() ? '今日营养' : '营养记录'}</Title>
           <Link label="饮食详情" arrow onPress={() => eat()} />
         </View>
-        {target && remaining !== null ? (
-          <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
-            <Hint>
-              目标{' '}
-              <Text style={[s.num, { fontSize: tiny ? 17 : 19 }]}>{target.kcal.toLocaleString('en-US')}</Text>{' '}
-              千卡
-            </Hint>
-            <Hint>
-              {remaining < 0 ? '超出' : '还可摄入'}{' '}
-              <Text style={[s.num, { color: C.blue }]}>{Math.abs(remaining).toLocaleString('en-US')}</Text>{' '}
-              千卡
-            </Hint>
-          </View>
+        {remaining !== null ? (
+          <Text style={s.detail}>
+            {remaining < 0 ? '超出' : '还可摄入'}{' '}
+            <Text style={[figures, { fontSize: tiny ? 26 : 30, color: C.blue }]}>
+              {Math.abs(remaining).toLocaleString('en-US')}
+            </Text>{' '}
+            千卡
+          </Text>
         ) : (
           <Hint>暂无营养目标，仅显示实际摄入。</Hint>
         )}
+        {target && <Progress fraction={eaten.kcal / target.kcal} color={C.blue} />}
+        <View style={[between, s.wrap]}>
+          <Text style={s.unit}>
+            已摄入 <Text style={s.num}>{eaten.kcal.toLocaleString('en-US')}</Text> 千卡
+          </Text>
+          {target && (
+            <Text style={s.unit}>
+              目标 <Text style={s.num}>{target.kcal.toLocaleString('en-US')}</Text> 千卡
+            </Text>
+          )}
+        </View>
       </View>
       {missingFields.length > 0 ? (
         <Tap onPress={setup} style={{ gap: 5, minHeight: 48 }}>
@@ -183,61 +190,19 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
       ) : (
         !target && <Link label="核对档案" arrow onPress={setup} />
       )}
-      <View style={[showRing && row, { gap: !showRing || tiny ? 12 : small ? 21 : 36 }]}>
-        <View
-          style={
-            showRing
-              ? { alignItems: 'center', justifyContent: 'center', width: size, height: size }
-              : [row, s.wrap]
-          }
-        >
-          {showRing && (
-            <Svg viewBox="0 0 160 160" width={size} height={size} style={StyleSheet.absoluteFill}>
-              <Circle cx={80} cy={80} r={72} stroke="#E9EFFB" fill="none" strokeWidth={12} />
-              {progress > 0 && (
-                <Circle
-                  cx={80}
-                  cy={80}
-                  r={72}
-                  stroke={C.blue}
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeWidth={12}
-                  strokeDasharray={[Math.PI * 144, Math.PI * 144]}
-                  strokeDashoffset={Math.PI * 144 * (1 - progress)}
-                  transform="rotate(-90 80 80)"
-                />
-              )}
-            </Svg>
-          )}
-          <Text style={s.unit}>已摄入</Text>
-          <Text style={[figures, { fontSize: tiny ? 22 : small ? 27 : 32 }]}>
-            {eaten.kcal.toLocaleString('en-US')}
-          </Text>
-          <Text style={s.unit}>千卡</Text>
-        </View>
-        <View style={{ flex: showRing ? 1 : undefined, gap: small ? 12 : 17 }}>
-          {nutrients.map(([key, name, color]) => (
-            <View key={key} style={{ gap: 7 }}>
-              <View style={[between, { flexWrap: 'wrap', columnGap: 6 }]}>
-                <Text style={{ fontSize: 15, color: C.ink, fontWeight: '600' }}>{name}</Text>
-                <Text style={{ fontSize: 15, color: C.muted }}>{eaten[key]} 克</Text>
-              </View>
-              {target && (
-                <View style={{ height: 7, borderRadius: 6, backgroundColor: C.bg }}>
-                  <View
-                    style={{
-                      borderRadius: 6,
-                      height: 7,
-                      backgroundColor: color,
-                      width: `${Math.min(100, (100 * eaten[key]) / target[key])}%`,
-                    }}
-                  />
-                </View>
-              )}
+      <View style={{ flexDirection: stackMeals ? 'column' : 'row', gap: small ? 12 : 20 }}>
+        {nutrients.map(([key, name, color]) => (
+          <View
+            key={key}
+            style={{ flex: stackMeals ? undefined : 1, gap: 7, justifyContent: 'space-between' }}
+          >
+            <View style={[!compactMeal && between, { flexWrap: 'wrap', gap: 4 }]}>
+              <Text style={{ fontSize: 15, color: C.ink, fontWeight: '600' }}>{name}</Text>
+              <Text style={s.detail}>{eaten[key]} 克</Text>
             </View>
-          ))}
-        </View>
+            {target && <Progress fraction={eaten[key] / target[key]} color={color} />}
+          </View>
+        ))}
       </View>
       <View style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, gap: 10 }}>
         <View style={[between, s.wrap]}>
@@ -516,11 +481,11 @@ export default function TodayScreen(props: Props) {
         <View style={{ flex: 1.58, gap: gaps }}>
           <Training {...props} />
           <Nutrition {...props} />
+          <Reminder date={date} />
         </View>
         <View style={{ flex: 1, gap: gaps }}>
           <Week {...props} />
           <Habits date={date} />
-          <Reminder date={date} />
         </View>
       </View>
     </View>
@@ -529,7 +494,16 @@ export default function TodayScreen(props: Props) {
 const s = StyleSheet.create({
   unit: { fontSize: 14, color: C.muted },
   wrap: { flexWrap: 'wrap', gap: 6 },
-  white: { fontSize: 16, fontWeight: '500', color: 'white', flexShrink: 1 },
+  detail: { fontSize: 15, color: C.muted, flexShrink: 1 },
+  metric: { ...row, gap: 6, maxWidth: '100%' },
+  action: {
+    justifyContent: 'center',
+    borderRadius: 24,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    minHeight: 48,
+    gap: 8,
+  },
   num: { ...figures, fontSize: 16 },
   chevron: {
     width: 30,
