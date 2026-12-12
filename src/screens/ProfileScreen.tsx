@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Switch, Linking } from 'react-native';
+import { View, Text, Switch, Linking, Platform } from 'react-native';
 import { Download, Trash2, ShieldCheck, ChevronRight, UserRound } from 'lucide-react-native';
 import { useBody } from '../store/body';
 import { useMemberLabel } from '../navigation/MemberPicker';
@@ -251,6 +251,9 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
       </Card>
       <Hint style={{ textAlign: 'center' }}>
         Body {Constants.expoConfig?.version}
+        {Platform.OS === 'android' && Constants.expoConfig?.android?.versionCode
+          ? '（构建 ' + Constants.expoConfig.android.versionCode + '）'
+          : ''}
         {'　'}非医疗建议{'\n'}内容与安全规则 {ruleVersion}
       </Hint>
     </View>

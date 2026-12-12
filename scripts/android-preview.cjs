@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { previewVersion, archiveApk } = require('./preview-version.cjs');
+const { checkBuildHistory, verifyBuild } = require('./android-upgrade.cjs');
 process.chdir(path.resolve(__dirname, '..'));
 process.env.NODE_ENV = 'production';
 process.env.CI = '1';
@@ -20,6 +21,9 @@ function run(file, args, cwd = '.') {
 const manifest = fs.readFileSync('package.json', 'utf8');
 const pkg = JSON.parse(manifest);
 const version = previewVersion();
+const { expo } = require('../app.json');
+const previousFile = process.argv[2];
+checkBuildHistory(expo, previousFile);
 if (pkg.dependencies.expo !== '~51.0.0') throw Error('Recheck SDK 36 compatibility before upgrading Expo');
 try {
   run(process.execPath, ['node_modules/expo/bin/cli', 'prebuild', '-p', 'android', '--no-install']);
@@ -69,6 +73,7 @@ try {
     launcher,
     [
       ':app:assembleRelease',
+      ...(process.env.BODY_OFFLINE === '1' ? ['--offline'] : []),
       '--max-workers=4',
       '-Pandroid.builder.sdkDownload=false',
       '-Pandroid.compileSdkVersion=36',
@@ -83,9 +88,7 @@ try {
   fs.writeFileSync(gradle, root);
   fs.writeFileSync(permissions, source);
 }
-const { filename, sha256 } = archiveApk(
-  'android/app/build/outputs/apk/release/app-release.apk',
-  'release',
-  version,
-);
+const apk = 'android/app/build/outputs/apk/release/app-release.apk';
+verifyBuild(apk, expo, previousFile);
+const { filename, sha256 } = archiveApk(apk, 'release', version);
 console.log(filename, 'SHA-256', sha256);

@@ -1,6 +1,6 @@
 {
   "name": "body",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
@@ -8,6 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build:apk": "node scripts/android-preview.cjs",
+    "verify:upgrade": "node scripts/android-upgrade.cjs",
     "build:web": "expo export -p web --output-dir web-build",
     "postbuild:web": "node scripts/web-assets.cjs",
     "typecheck": "tsc --noEmit",
