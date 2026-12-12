@@ -75,9 +75,11 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
             </View>
           </Tap>
           <View style={{ gap: 6 }}>
-            <Text style={{ fontSize: 16, lineHeight: 24, color: C.ink }}>
-              {goals[p.goal]}　每周 {p.days} 天，每次 {p.minutes} 分钟
-            </Text>
+            <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
+              <Text style={{ fontSize: 16, color: C.ink }}>{goals[p.goal]}</Text>
+              <Text style={{ fontSize: 16, color: C.ink }}>每周 {p.days} 天</Text>
+              <Text style={{ fontSize: 16, color: C.ink }}>每次 {p.minutes} 分钟</Text>
+            </View>
             {demo ? (
               <Hint>示例记录仅本次有效。</Hint>
             ) : (
@@ -146,7 +148,7 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
           <Title style={{ flex: 1 }}>隐私与数据</Title>
         </View>
         <Hint>
-          数据仅存本机，未单独加密，无云备份。清除应用或浏览器数据会丢失记录。不读取相机、系统健康数据或通知。
+          仅存本机，未单独加密，无云备份。清除应用或浏览器数据会丢失记录。不读取相机、系统健康数据或通知。
         </Hint>
         {!demo && (
           <View style={[between, { gap: 10 }]}>
@@ -185,8 +187,9 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
         )}
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}
       </Card>
-      <Hint>
-        Body {Constants.expoConfig?.version}　内容与安全规则 {ruleVersion}　非医疗建议
+      <Hint style={{ textAlign: 'center' }}>
+        Body {Constants.expoConfig?.version}
+        {'　'}非医疗建议{'\n'}内容与安全规则 {ruleVersion}
       </Hint>
     </View>
   );

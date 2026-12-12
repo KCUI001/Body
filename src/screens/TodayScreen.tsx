@@ -296,14 +296,15 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
           return (
             <Tap
               key={d}
-              accessibilityLabel={dateLabel(d) + (rest ? ' 休息' : ' 训练')}
+              accessibilityLabel={dateLabel(d) + (completed ? ' 已完成训练' : rest ? ' 休息' : ' 训练')}
               accessibilityState={{ selected }}
               onPress={() => setDate(d)}
               style={{
                 flex: 1,
                 maxWidth: 45,
                 alignItems: 'center',
-                paddingVertical: 10,
+                paddingTop: 10,
+                paddingBottom: 5,
                 borderRadius: 15,
                 gap: 6,
                 backgroundColor: selected ? C.blue : 'transparent',
@@ -313,20 +314,20 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
               <Text style={[figures, { fontSize: 17, color: selected ? 'white' : C.ink }]}>
                 {localDate(d).getDate()}
               </Text>
-              {completed ? (
-                <View style={{ height: 6, justifyContent: 'center' }}>
-                  <Check color={selected ? 'white' : C.green} size={13} strokeWidth={2.5} />
-                </View>
-              ) : (
-                <View
-                  style={{
-                    height: 6,
-                    width: 6,
-                    borderRadius: 3,
-                    backgroundColor: rest ? 'transparent' : selected ? 'white' : C.blue,
-                  }}
-                />
-              )}
+              <View style={{ height: 16, justifyContent: 'center' }}>
+                {completed ? (
+                  <Check color={selected ? 'white' : C.green} size={16} strokeWidth={2.5} />
+                ) : !rest ? (
+                  <View
+                    style={{
+                      height: 6,
+                      width: 6,
+                      borderRadius: 3,
+                      backgroundColor: selected ? 'white' : C.blue,
+                    }}
+                  />
+                ) : null}
+              </View>
             </Tap>
           );
         })}
