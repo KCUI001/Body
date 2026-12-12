@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, BackHandler, Easing, Keyboard, StyleSheet, View } from 'react-native';
+import { Animated, BackHandler, Easing, Keyboard, Platform, StyleSheet, View } from 'react-native';
 import { Motion, nativeDriver, type PressOrigin } from './Motion';
 import { C } from '../ui';
 
@@ -105,6 +105,13 @@ export function OriginPage({ source, onClosed, children }: Props) {
     setPhase('exit');
   }, []);
   useEffect(() => {
+    if (Platform.OS === 'web') {
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) close();
+      };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       close();
       return true;

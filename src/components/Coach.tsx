@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScrollView, Text, TextInput, View } from 'react-native';
+import { Dialog, useDialog } from './Dialog';
 import { ArrowUp, ShieldAlert, Sparkles, X } from 'lucide-react-native';
 import { useBody } from '../store/body';
 import { currentExercise, getSession, replaceCurrent } from '../training/model';
@@ -45,6 +45,7 @@ type Props = {
 };
 type Reply = { text: string; source: string; action?: string; run?: () => void };
 export default function Coach({ close, page, date, eat, train, setup }: Props) {
+  const motion = useDialog(close);
   const { profile, training, food, stop, patch, blocked, demo } = useBody();
   const session = getSession(profile, training, date);
   const ex = currentExercise(profile, training, date);
@@ -177,138 +178,118 @@ export default function Coach({ close, page, date, eat, train, setup }: Props) {
     });
   }
   return (
-    <Modal visible animationType="fade" transparent onRequestClose={close}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: '#111C375F' }}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1, padding: 14, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <View
-            style={{
-              maxWidth: 500,
-              width: '100%',
-              maxHeight: '98%',
-              backgroundColor: 'white',
-              padding: 20,
-              gap: 14,
-              borderRadius: 22,
-            }}
-          >
-            <View style={between}>
-              <View style={[row, { gap: 9 }]}>
-                <Sparkles color={C.blue} size={22} />
-                <Title>问教练</Title>
-              </View>
-              <Tap accessibilityLabel="关闭教练" hitSlop={10} onPress={close}>
-                <X size={23} color={C.ink} />
-              </Tap>
-            </View>
-            <ScrollView ref={pane} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
-              {blocked ? (
-                <StopNotice
-                  setup={() => {
-                    close();
-                    setup();
-                  }}
-                />
-              ) : (
-                <>
-                  <Hint>
-                    {demo ? '示例 · ' : ''}
-                    {dateLabel(date)}　{page}
-                    {page === '跟练' && ex ? ' / ' + ex.name : ''}
-                  </Hint>
-                  {answer ? (
-                    <View style={{ gap: 12 }}>
-                      <Text style={{ fontSize: 16, color: C.blue, fontWeight: '600', lineHeight: 24 }}>
-                        {question}
-                      </Text>
-                      <Text style={{ fontSize: 16, color: C.ink, lineHeight: 26 }}>{answer.text}</Text>
-                      {details && (
-                        <Hint>
-                          {answer.source}　版本 {ruleVersion}
-                        </Hint>
-                      )}
-                      {answer.action && (
-                        <Button
-                          label={answer.action}
-                          onPress={() => {
-                            close();
-                            answer.run?.();
-                          }}
-                        />
-                      )}
-                      <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
-                        <Tap
-                          style={{ justifyContent: 'center', minHeight: 44 }}
-                          accessibilityState={{ expanded: details }}
-                          onPress={() => expand(!details)}
-                        >
-                          <Text style={{ fontSize: 16, color: C.blue }}>
-                            {details ? '收起依据' : '查看依据'}
-                          </Text>
-                        </Tap>
-                        <Tap
-                          style={{ justifyContent: 'center', minHeight: 44 }}
-                          onPress={() => {
-                            reply(undefined);
-                            pane.current?.scrollTo({ y: 0, animated: false });
-                          }}
-                        >
-                          <Text style={{ fontSize: 16, color: C.blue }}>换个问题</Text>
-                        </Tap>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={{ gap: 8, flexDirection: 'row', flexWrap: 'wrap' }}>
-                      {choices.map((q) => (
-                        <Tap
-                          key={q}
-                          onPress={() => send(q)}
-                          style={{
-                            maxWidth: '100%',
-                            minHeight: 44,
-                            paddingHorizontal: 13,
-                            paddingVertical: 12,
-                            borderRadius: 15,
-                            backgroundColor: C.pale,
-                          }}
-                        >
-                          <Text style={{ color: '#254FBF', fontSize: 16 }}>{q}</Text>
-                        </Tap>
-                      ))}
-                    </View>
-                  )}
-                  <Hint>本机问答，不上传、不保存。非医疗建议，急症请联系当地急救服务。</Hint>
-                </>
-              )}
-            </ScrollView>
-            {!blocked && (
-              <View style={[row, { gap: 10 }]}>
-                <TextInput
-                  style={[fieldStyle, { flex: 1 }]}
-                  value={text}
-                  maxLength={300}
-                  onChangeText={change}
-                  placeholder="问训练或饮食"
-                  placeholderTextColor={C.muted}
-                  accessibilityLabel="教练问题"
-                  onSubmitEditing={() => send(text)}
-                  returnKeyType="send"
-                />
-                <Tap
-                  accessibilityLabel="发送问题"
-                  disabled={!text.trim()}
-                  style={{ padding: 11, backgroundColor: C.blue, borderRadius: 24 }}
-                  onPress={() => send(text)}
-                >
-                  <ArrowUp color="white" size={22} />
-                </Tap>
-              </View>
-            )}
+    <Dialog motion={motion}>
+      <View
+        style={{
+          maxWidth: 500,
+          width: '100%',
+          maxHeight: '98%',
+          backgroundColor: 'white',
+          padding: 20,
+          gap: 14,
+          borderRadius: 22,
+        }}
+      >
+        <View style={between}>
+          <View style={[row, { gap: 9 }]}>
+            <Sparkles color={C.blue} size={22} />
+            <Title>问教练</Title>
           </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+          <Tap accessibilityLabel="关闭教练" hitSlop={10} onPress={motion.close}>
+            <X size={23} color={C.ink} />
+          </Tap>
+        </View>
+        <ScrollView ref={pane} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
+          {blocked ? (
+            <StopNotice setup={() => motion.dismiss(setup)} />
+          ) : (
+            <>
+              <Hint>
+                {demo ? '示例 · ' : ''}
+                {dateLabel(date)}　{page}
+                {page === '跟练' && ex ? ' / ' + ex.name : ''}
+              </Hint>
+              {answer ? (
+                <View style={{ gap: 12 }}>
+                  <Text style={{ fontSize: 16, color: C.blue, fontWeight: '600', lineHeight: 24 }}>
+                    {question}
+                  </Text>
+                  <Text style={{ fontSize: 16, color: C.ink, lineHeight: 26 }}>{answer.text}</Text>
+                  {details && (
+                    <Hint>
+                      {answer.source}　版本 {ruleVersion}
+                    </Hint>
+                  )}
+                  {answer.action && (
+                    <Button label={answer.action} onPress={() => motion.dismiss(answer.run)} />
+                  )}
+                  <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
+                    <Tap
+                      style={{ justifyContent: 'center', minHeight: 44 }}
+                      accessibilityState={{ expanded: details }}
+                      onPress={() => expand(!details)}
+                    >
+                      <Text style={{ fontSize: 16, color: C.blue }}>{details ? '收起依据' : '查看依据'}</Text>
+                    </Tap>
+                    <Tap
+                      style={{ justifyContent: 'center', minHeight: 44 }}
+                      onPress={() => {
+                        reply(undefined);
+                        pane.current?.scrollTo({ y: 0, animated: false });
+                      }}
+                    >
+                      <Text style={{ fontSize: 16, color: C.blue }}>换个问题</Text>
+                    </Tap>
+                  </View>
+                </View>
+              ) : (
+                <View style={{ gap: 8, flexDirection: 'row', flexWrap: 'wrap' }}>
+                  {choices.map((q) => (
+                    <Tap
+                      key={q}
+                      onPress={() => send(q)}
+                      style={{
+                        maxWidth: '100%',
+                        minHeight: 44,
+                        paddingHorizontal: 13,
+                        paddingVertical: 12,
+                        borderRadius: 15,
+                        backgroundColor: C.pale,
+                      }}
+                    >
+                      <Text style={{ color: '#254FBF', fontSize: 16 }}>{q}</Text>
+                    </Tap>
+                  ))}
+                </View>
+              )}
+              <Hint>本机问答，不上传、不保存。非医疗建议，急症请联系当地急救服务。</Hint>
+            </>
+          )}
+        </ScrollView>
+        {!blocked && (
+          <View style={[row, { gap: 10 }]}>
+            <TextInput
+              style={[fieldStyle, { flex: 1 }]}
+              value={text}
+              maxLength={300}
+              onChangeText={change}
+              placeholder="问训练或饮食"
+              placeholderTextColor={C.muted}
+              accessibilityLabel="教练问题"
+              onSubmitEditing={() => send(text)}
+              returnKeyType="send"
+            />
+            <Tap
+              accessibilityLabel="发送问题"
+              disabled={!text.trim()}
+              style={{ padding: 11, backgroundColor: C.blue, borderRadius: 24 }}
+              onPress={() => send(text)}
+            >
+              <ArrowUp color="white" size={22} />
+            </Tap>
+          </View>
+        )}
+      </View>
+    </Dialog>
   );
 }

@@ -7,7 +7,7 @@ import { Motion, nativeDriver } from './Motion';
 // never submit the same record twice or steal the pending navigation action.
 export function useDialog(onClosed: () => void) {
   const { reduced } = useContext(Motion);
-  const [progress] = useState(() => new Animated.Value(reduced ? 1 : 0));
+  const [progress] = useState(() => new Animated.Value(0));
   const [closing, setClosing] = useState(false);
   const leaving = useRef(false);
   const shown = useRef(false);

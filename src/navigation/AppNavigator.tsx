@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
+  Platform,
   ActivityIndicator,
   View,
   Image,
@@ -10,7 +11,7 @@ import {
   useWindowDimensions,
   AppState,
 } from 'react-native';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, useIsFocused } from '@react-navigation/native';
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -160,6 +161,19 @@ function Main({
   const [coach, ask] = useState(false);
   const [notice, notify] = useState(route.params?.notice || '');
   const pane = useRef<ScrollView>(null);
+  const mainLayer = useRef<View>(null);
+  const focused = useIsFocused();
+  React.useLayoutEffect(() => {
+    // The transparent stack keeps this screen mounted for the return transition.
+    // On web it must also leave the tab order while the other page is on top.
+    const layer = mainLayer.current;
+    if (Platform.OS !== 'web' || !(layer instanceof HTMLElement)) return;
+    layer.inert = !focused;
+    if (focused) {
+      origin.current?.current?.focus();
+      origin.current = null;
+    }
+  }, [focused, origin]);
   const top = () => pane.current?.scrollTo({ y: 0, animated: false });
   const setup = () => {
     if (!navigation.isFocused()) return;
@@ -229,7 +243,10 @@ function Main({
   const compact = width < 540;
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: side ? C.bg : 'white' }}>
-      <View style={{ flex: 1, flexDirection: side ? 'row' : 'column', backgroundColor: C.bg }}>
+      <View
+        ref={mainLayer}
+        style={{ flex: 1, flexDirection: side ? 'row' : 'column', backgroundColor: C.bg }}
+      >
         {side && nav}
         <View style={{ flex: 1 }}>
           <View style={{ paddingHorizontal: compact ? 16 : side && width >= 1200 ? 40 : 26 }}>

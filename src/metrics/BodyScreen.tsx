@@ -1,16 +1,7 @@
 import React, { useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react-native';
+import { Dialog, useDialog } from '../components/Dialog';
 import { useBody } from '../store/body';
 import type { Area } from '../types';
 import { between, Button, C, Card, fieldStyle, figures, Hint, Link, row, Tap, Title } from '../ui';
@@ -40,25 +31,31 @@ const phases: Phase[] = ['受限', '恢复中', '已恢复'];
 const levels: Severity[] = ['轻度', '中度', '重度'];
 const short = (date: string) => date.slice(5).replace('-', '/');
 
-function Editor({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
+function Editor({
+  title,
+  motion,
+  children,
+}: {
+  title: string;
+  motion: ReturnType<typeof useDialog>;
+  children: React.ReactNode;
+}) {
   return (
-    <Modal visible transparent onRequestClose={close} animationType="fade">
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.overlay}>
-        <ScrollView
-          style={s.dialog}
-          contentContainerStyle={{ padding: 20, gap: 16 }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={between}>
-            <Title>{title}</Title>
-            <Tap accessibilityLabel="关闭" style={s.icon} onPress={close}>
-              <X size={21} color={C.ink} />
-            </Tap>
-          </View>
-          {children}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Modal>
+    <Dialog motion={motion}>
+      <ScrollView
+        style={s.dialog}
+        contentContainerStyle={{ padding: 20, gap: 16 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={between}>
+          <Title>{title}</Title>
+          <Tap accessibilityLabel="关闭" style={s.icon} onPress={motion.close}>
+            <X size={21} color={C.ink} />
+          </Tap>
+        </View>
+        {children}
+      </ScrollView>
+    </Dialog>
   );
 }
 
@@ -71,6 +68,7 @@ function MeasurementEditor({
   close: () => void;
   saved: (day: string, metric: Metric) => void;
 }) {
+  const motion = useDialog(close);
   const { metrics, profile, patch } = useBody();
   const { width, fontScale } = useWindowDimensions();
   const stackFields = Math.min(width - 68, 400) < 200 * fontScale;
@@ -96,15 +94,18 @@ function MeasurementEditor({
     }
     const weight = latestWeight(checked.result);
     const changed = fields.find((key) => current?.[key] !== checked.result.entries[day][key]);
-    patch({
-      metrics: checked.result,
-      ...(weight && latestWeight(metrics) !== weight ? { profile: { ...profile, weight } } : {}),
-    });
-    saved(day, changed ?? 'weight');
+    motion.submit(
+      () =>
+        patch({
+          metrics: checked.result,
+          ...(weight && latestWeight(metrics) !== weight ? { profile: { ...profile, weight } } : {}),
+        }),
+      () => saved(day, changed ?? 'weight'),
+    );
   };
   const valid = validDay(day, now);
   return (
-    <Editor title="记录身体数据" close={close}>
+    <Editor title="记录身体数据" motion={motion}>
       <View style={[between, { flexWrap: 'wrap', minHeight: 32 }]}>
         <Text style={s.label}>测量日期</Text>
         {day !== now && <Link label="回到今天" onPress={() => update(now)} />}
@@ -169,6 +170,7 @@ function MeasurementEditor({
 }
 
 function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void }) {
+  const motion = useDialog(close);
   const { metrics, profile, patch, stop, risk } = useBody();
   const [part, setPart] = useState(initial);
   const [severity, setSeverity] = useState<Severity>();
@@ -181,12 +183,13 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
   const save = () => {
     if (!part || (!level && !recovered)) return;
     const next = updateRecovery(metrics, profile.restrictions, part, level, state, today());
-    patch({ metrics: next.metrics, profile: { ...profile, restrictions: next.restrictions } });
-    if (next.stop) stop(risk === 'urgent' ? 'urgent' : 'injury');
-    close();
+    motion.submit(() => {
+      patch({ metrics: next.metrics, profile: { ...profile, restrictions: next.restrictions } });
+      if (next.stop) stop(risk === 'urgent' ? 'urgent' : 'injury');
+    });
   };
   return (
-    <Editor title="更新训练限制" close={close}>
+    <Editor title="更新训练限制" motion={motion}>
       <Text style={s.label}>受限部位</Text>
       <View style={s.wrap}>
         {areas.map((area) => (
@@ -306,7 +309,6 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
   const records = Object.keys(metrics.entries).sort().reverse();
   const needsHeight = metric === 'bmi' && !profile.height;
   const saved = (date: string, key: Metric) => {
-    setEdit(undefined);
     setMetric(key);
     setDay(date);
     if (date < points[0].date) setDays(84);
@@ -431,13 +433,6 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
 }
 
 const s = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(18,32,63,0.4)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 14,
-  },
   dialog: {
     backgroundColor: 'white',
     flexGrow: 0,
