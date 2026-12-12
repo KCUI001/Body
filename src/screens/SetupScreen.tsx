@@ -1,137 +1,347 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, ScrollView, TextInput, Alert } from 'react-native';
-import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import ProgressBar from '../components/ProgressBar';
-import OptionButton from '../components/OptionButton';
-import CustomButton from '../components/CustomButton';
-import { useUserStore } from '../store/userStore';
-import { RootStackParamList } from '../navigation/AppNavigator';
-import { colors, fontSizes, spacing, borderRadius } from '../theme/colors';
+import { Text, View, TextInput, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import { ArrowLeft, Check, ShieldCheck } from 'lucide-react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../ui';
+import { Profile } from '../types';
+import { defaultProfile, draftFor, useBody, Draft } from '../store/body';
+import { diets, goals, steps, targetsFor } from '../utils/calculations';
+import { areas } from '../metrics/model';
+import { warnings } from '../utils/safety';
+import { Brand } from '../components/Brand';
 
-type Props = NativeStackScreenProps<RootStackParamList, 'Setup'>;
-
-export const SetupScreen: React.FC<Props> = ({ navigation }) => {
-  const { userData, currentStep, totalSteps, setField, nextStep, prevStep, completeSetup } = useUserStore();
-  const [heightInput, setHeightInput] = useState(userData.height);
-  const [weightInput, setWeightInput] = useState(userData.weight);
-  const [ageInput, setAgeInput] = useState(userData.age);
-
-  const validateStep = (step: number): boolean => {
-    switch (step) {
-      case 1:
-        if (!userData.gender) { Alert.alert('提示', '请选择你的性别'); return false; } break;
-      case 2: {
-        const h = parseFloat(heightInput), w = parseFloat(weightInput), a = parseInt(ageInput);
-        if (!h || h < 100 || h > 250) { Alert.alert('提示', '请输入有效的身高 (100-250 cm)'); return false; }
-        if (!w || w < 30 || w > 200) { Alert.alert('提示', '请输入有效的体重 (30-200 kg)'); return false; }
-        if (!a || a < 10 || a > 100) { Alert.alert('提示', '请输入有效的年龄 (10-100)'); return false; }
-        setField('height', heightInput); setField('weight', weightInput); setField('age', ageInput); break;
-      }
-      case 3:
-        if (!userData.goal) { Alert.alert('提示', '请选择你的运动目的'); return false; } break;
-      case 4:
-        if (!userData.frequency) { Alert.alert('提示', '请选择你的运动频率'); return false; } break;
-      case 5:
-        if (!userData.diet) setField('diet', 'normal'); break;
-    }
-    return true;
-  };
-
-  const handleNext = async () => {
-    if (!validateStep(currentStep)) return;
-    if (currentStep < totalSteps) { nextStep(); }
-    else { await completeSetup(); navigation.replace('Complete'); }
-  };
-
-  const renderStep = () => {
-    switch (currentStep) {
-      case 1:
-        return (
-          <View>
-            <Text style={styles.stepTitle}>你的性别</Text>
-            <OptionButton icon="👨" label="男" selected={userData.gender === 'male'} onPress={() => setField('gender', 'male')} />
-            <OptionButton icon="👩" label="女" selected={userData.gender === 'female'} onPress={() => setField('gender', 'female')} />
-          </View>
-        );
-      case 2:
-        return (
-          <View>
-            <Text style={styles.stepTitle}>基本身体数据</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>身高 (cm)</Text>
-              <TextInput style={styles.input} value={heightInput} onChangeText={setHeightInput} placeholder="例如 170" placeholderTextColor={colors.textLight} keyboardType="numeric" maxLength={3} />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>体重 (kg)</Text>
-              <TextInput style={styles.input} value={weightInput} onChangeText={setWeightInput} placeholder="例如 65" placeholderTextColor={colors.textLight} keyboardType="decimal-pad" maxLength={4} />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>年龄</Text>
-              <TextInput style={styles.input} value={ageInput} onChangeText={setAgeInput} placeholder="例如 25" placeholderTextColor={colors.textLight} keyboardType="numeric" maxLength={3} />
-            </View>
-          </View>
-        );
-      case 3:
-        return (
-          <View>
-            <Text style={styles.stepTitle}>你的运动目的</Text>
-            <OptionButton icon="🔥" label="减脂瘦身" description="减少脂肪，塑造线条" selected={userData.goal === 'lose'} onPress={() => setField('goal', 'lose')} />
-            <OptionButton icon="💪" label="增肌塑形" description="增加肌肉量" selected={userData.goal === 'gain'} onPress={() => setField('goal', 'gain')} />
-            <OptionButton icon="⚖️" label="保持健康" description="维持当前状态" selected={userData.goal === 'maintain'} onPress={() => setField('goal', 'maintain')} />
-            <OptionButton icon="🏃" label="提升耐力" description="增强心肺功能" selected={userData.goal === 'endurance'} onPress={() => setField('goal', 'endurance')} />
-          </View>
-        );
-      case 4:
-        return (
-          <View>
-            <Text style={styles.stepTitle}>每周运动频率</Text>
-            <OptionButton icon="🌱" label="偶尔运动" description="每周 1-2 次" selected={userData.frequency === '1-2'} onPress={() => setField('frequency', '1-2')} />
-            <OptionButton icon="🌿" label="规律运动" description="每周 3-4 次" selected={userData.frequency === '3-4'} onPress={() => setField('frequency', '3-4')} />
-            <OptionButton icon="🌳" label="高频运动" description="每周 5 次以上" selected={userData.frequency === '5+'} onPress={() => setField('frequency', '5+')} />
-          </View>
-        );
-      case 5:
-        return (
-          <View>
-            <Text style={styles.stepTitle}>饮食偏好</Text>
-            <Text style={styles.hint}>选择适合你的饮食类型，帮助我们给出更好的建议</Text>
-            <OptionButton icon="🍚" label="正常饮食" selected={userData.diet === 'normal'} onPress={() => setField('diet', 'normal')} />
-            <OptionButton icon="🥩" label="高蛋白" selected={userData.diet === 'high-protein'} onPress={() => setField('diet', 'high-protein')} />
-            <OptionButton icon="🥑" label="低碳水" selected={userData.diet === 'low-carb'} onPress={() => setField('diet', 'low-carb')} />
-            <OptionButton icon="🥗" label="素食" selected={userData.diet === 'vegetarian'} onPress={() => setField('diet', 'vegetarian')} />
-          </View>
-        );
-      default: return null;
-    }
-  };
-
+const titles = ['你的身体数据', '你希望怎样改变？', '你通常怎样训练？', '哪些动作需要避开？', '平时怎么吃？'];
+const labels = { age: '年龄', height: '身高', weight: '体重' };
+const range = { age: [1, 110, '岁'], height: [100, 250, 'cm'], weight: [25, 350, 'kg'] } as const;
+type Field = keyof typeof range;
+function Choices<T extends string | number>({
+  values,
+  value,
+  onPick,
+  labels,
+}: {
+  values: readonly T[];
+  value: T | T[];
+  onPick: (x: T) => void;
+  labels?: Partial<Record<T, string>>;
+}) {
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.container}>
-        <ProgressBar current={currentStep} total={totalSteps} />
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {renderStep()}
+    <View style={{ ...row, gap: 10, flexWrap: 'wrap' }}>
+      {values.map((x) => {
+        const selected = Array.isArray(value) ? value.includes(x) : x === value;
+        return (
+          <Tap
+            key={x}
+            accessibilityState={{ selected }}
+            style={[s.chip, selected && { backgroundColor: C.pale, borderColor: C.blue }]}
+            onPress={() => onPick(x)}
+          >
+            <Text
+              style={{ color: selected ? C.blue : C.ink, fontWeight: selected ? '700' : '500', fontSize: 16 }}
+            >
+              {labels?.[x] ?? x}
+            </Text>
+            {selected && <Check color={C.blue} size={15} />}
+          </Tap>
+        );
+      })}
+    </View>
+  );
+}
+const toggle = <T,>(list: T[], item: T) =>
+  list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
+export default function SetupScreen({
+  close,
+  finish,
+}: {
+  close: () => void;
+  finish: (message: string) => void;
+}) {
+  const { draft, demo, profile, patch, activate, legacy, unsaved } = useBody();
+  const [consent, setConsent] = useState(!demo || (!!draft && !legacy));
+  const [error, setError] = useState('');
+  const [allergy, setAllergy] = useState(draft?.profile.allergies.join('、') ?? profile.allergies.join('、'));
+  const pane = React.useRef<ScrollView>(null);
+  const d = draft ?? draftFor(demo ? defaultProfile() : profile),
+    { step, profile: p, numbers } = d;
+  const update = (delta: Partial<Draft>) => {
+    setError('');
+    patch({ draft: { ...d, ...delta } });
+  };
+  const edit = (delta: Partial<Profile>) => update({ profile: { ...p, ...delta } });
+  const move = (newStep: number) => {
+    update({ step: newStep });
+    pane.current?.scrollTo({ y: 0, animated: false });
+  };
+  function next(skip = false) {
+    let nextP = { ...p, skipped: p.skipped.filter((i) => i !== step) };
+    if (step === 0) {
+      for (const field of Object.keys(range) as Field[]) {
+        const [min, max, unit] = range[field];
+        const val = Number(numbers[field]);
+        if (
+          numbers[field] &&
+          (!/^\d+(\.\d)?$/.test(numbers[field]) ||
+            val < min ||
+            val > max ||
+            (field === 'age' && !Number.isInteger(val)))
+        ) {
+          setError(
+            '请核对' +
+              labels[field] +
+              '，填写 ' +
+              min +
+              ' 到 ' +
+              max +
+              ' ' +
+              unit +
+              ' 之间的' +
+              (field === 'age' ? '整数。' : '数值，最多一位小数。'),
+          );
+          return;
+        }
+        nextP[field] = val;
+      }
+    }
+    if (skip && step > 0) nextP.skipped.push(step);
+    if (step < 4) {
+      update({ profile: nextP, step: step + 1 });
+      pane.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+    const before = targetsFor(profile, false),
+      after = targetsFor(nextP, false);
+    const diff = after && before ? after.kcal - before.kcal : 0;
+    const changed =
+      profile.goal !== nextP.goal ||
+      profile.days !== nextP.days ||
+      profile.equipment !== nextP.equipment ||
+      profile.minutes !== nextP.minutes ||
+      profile.restrictions.join() !== nextP.restrictions.join();
+    activate(nextP);
+    finish(
+      demo
+        ? '已按档案生成本周计划。'
+        : (changed ? '已更新训练安排。' : '档案已保存。') +
+            (diff ? '训练日目标' + (diff > 0 ? '增加' : '减少') + Math.abs(diff) + ' 千卡。' : ''),
+    );
+  }
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          ref={pane}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ padding: 18, alignItems: 'center' }}
+        >
+          <View style={{ width: '100%', maxWidth: 610, gap: 20 }}>
+            <View style={between}>
+              <Tap onPress={close} style={{ ...row, minHeight: 44, gap: 5 }}>
+                <ArrowLeft size={20} color={C.ink} />
+                <Text style={{ fontSize: 16, color: C.ink }}>返回</Text>
+              </Tap>
+              <Brand size={29} />
+            </View>
+            {!consent ? (
+              <Card style={{ padding: 26, gap: 20 }}>
+                <ShieldCheck color={C.blue} size={42} />
+                <Title style={{ fontSize: 25 }}>{legacy ? '继续使用原来的档案' : '建立我的档案'}</Title>
+                <Hint>
+                  {legacy
+                    ? '找到旧版 Body 档案。确认后可以检查并补全原有信息。'
+                    : '示例中的训练和饮食记录不会带入你的档案。'}
+                </Hint>
+                <Title>哪些信息会保存？</Title>
+                <Hint>
+                  Body
+                  用身体数据、健康限制和饮食偏好来安排训练和估算营养目标。档案草稿和记录保存在这台设备上，不会上传。你可以在「我的」中导出或删除。
+                </Hint>
+                <Hint>本机存储未单独加密。请勿在共用设备上填写敏感信息。</Hint>
+                <Hint style={{ color: C.ink }}>
+                  仅供健康成年人管理日常生活，非医疗建议。如有不适，请停止运动并咨询专业人员。
+                </Hint>
+                <Button
+                  label="同意并继续"
+                  onPress={() => {
+                    setConsent(true);
+                    patch({ draft: d });
+                  }}
+                />
+                <Link label="先看示例" onPress={close} />
+              </Card>
+            ) : (
+              <Card style={{ padding: 24, gap: 18 }}>
+                <View style={between}>
+                  <Hint>个人档案　{step + 1} / 5</Hint>
+                  <Link label="跳过这一步" onPress={() => next(true)} />
+                </View>
+                <View style={{ ...row, gap: 6 }}>
+                  {steps.map((x, i) => (
+                    <View
+                      key={x}
+                      style={{
+                        flex: 1,
+                        height: 5,
+                        borderRadius: 5,
+                        backgroundColor: i <= step ? C.blue : C.line,
+                      }}
+                    />
+                  ))}
+                </View>
+                <Title style={{ fontSize: 25, marginVertical: 4 }}>{titles[step]}</Title>
+                {step === 0 && (
+                  <>
+                    <Text style={s.label}>称呼（选填）</Text>
+                    <TextInput
+                      style={fieldStyle}
+                      value={p.name}
+                      maxLength={16}
+                      accessibilityLabel="称呼"
+                      placeholder="怎么称呼你？"
+                      placeholderTextColor={C.muted}
+                      onChangeText={(name) => edit({ name })}
+                    />
+                    <Text style={s.label}>生理性别</Text>
+                    <Choices
+                      values={['male', 'female'] as const}
+                      labels={{ male: '男', female: '女' }}
+                      value={p.gender}
+                      onPick={(gender) => edit({ gender })}
+                    />
+                    {(Object.keys(labels) as Field[]).map((field) => (
+                      <View key={field} style={{ ...row, gap: 10 }}>
+                        <Text style={s.label}>{labels[field]}</Text>
+                        <TextInput
+                          style={[fieldStyle, { flex: 1 }]}
+                          value={numbers[field]}
+                          placeholder="暂不填写"
+                          placeholderTextColor={C.muted}
+                          maxLength={6}
+                          accessibilityLabel={labels[field]}
+                          keyboardType={field === 'age' ? 'number-pad' : 'decimal-pad'}
+                          onChangeText={(v) => update({ numbers: { ...numbers, [field]: v.trim() } })}
+                        />
+                        <Hint style={{ width: 27 }}>{range[field][2]}</Hint>
+                      </View>
+                    ))}
+                    <Hint>缺少性别、年龄、身高或体重时，可以记餐，但不会估算热量目标。</Hint>
+                  </>
+                )}
+                {step === 1 && (
+                  <>
+                    <Choices
+                      values={Object.keys(goals) as Profile['goal'][]}
+                      labels={goals}
+                      value={p.goal}
+                      onPick={(goal) => edit({ goal })}
+                    />
+                    <Hint>目标会影响训练内容和每日热量。之后可以在「我的」里修改。</Hint>
+                  </>
+                )}
+                {step === 2 && (
+                  <>
+                    <Text style={s.label}>训练经验</Text>
+                    <Choices
+                      values={['初学', '进阶'] as const}
+                      value={p.experience}
+                      onPick={(experience) => edit({ experience })}
+                    />
+                    <Text style={s.label}>场地和器械</Text>
+                    <Choices
+                      values={['徒手', '哑铃', '健身房'] as const}
+                      value={p.equipment}
+                      onPick={(equipment) => edit({ equipment })}
+                    />
+                    <Text style={s.label}>每周几天？</Text>
+                    <Choices values={[1, 2, 3, 4, 5, 6]} value={p.days} onPick={(days) => edit({ days })} />
+                    <Text style={s.label}>每次多少分钟？</Text>
+                    <Choices
+                      values={[15, 25, 35, 45, 60]}
+                      value={p.minutes}
+                      onPick={(minutes) => edit({ minutes })}
+                    />
+                  </>
+                )}
+                {step === 3 && (
+                  <>
+                    <Hint>勾选受限部位，计划会避开相关动作。没有就留空。</Hint>
+                    <Choices
+                      values={areas}
+                      value={p.restrictions}
+                      onPick={(area) => edit({ restrictions: toggle(p.restrictions, area) })}
+                    />
+                    <Text style={s.label}>是否处于孕产期、哺乳期，或患有严重慢性病、进食障碍？</Text>
+                    <Choices
+                      values={['否', '是']}
+                      value={p.special ? '是' : '否'}
+                      onPick={(x) => edit({ special: x === '是' })}
+                    />
+                    {p.special || (p.age > 0 && p.age < 18) ? (
+                      <Hint style={{ color: C.red }}>{warnings.special}</Hint>
+                    ) : (
+                      <Hint>如有胸痛、气促、晕厥等情况，请立即停止运动并联系当地急救服务。</Hint>
+                    )}
+                  </>
+                )}
+                {step === 4 && (
+                  <>
+                    <Choices
+                      values={Object.keys(diets) as Profile['diet'][]}
+                      labels={diets}
+                      value={p.diet}
+                      onPick={(diet) => edit({ diet })}
+                    />
+                    <Text style={s.label}>过敏和忌口</Text>
+                    <TextInput
+                      style={fieldStyle}
+                      accessibilityLabel="过敏和忌口"
+                      value={allergy}
+                      maxLength={120}
+                      placeholder="如花生、牛奶、虾"
+                      placeholderTextColor={C.muted}
+                      onChangeText={(x) => {
+                        setAllergy(x);
+                        edit({ allergies: x.split(/[、,，；;\s]+/).filter(Boolean) });
+                      }}
+                    />
+                    <Hint>用顿号分开。食物库不能识别所有成分，进食前请核对配料表。</Hint>
+                    <Hint>
+                      {goals[p.goal]}　{p.equipment}　每周 {p.days} 天，每次 {p.minutes} 分钟
+                    </Hint>
+                  </>
+                )}
+                {!!error && (
+                  <Text accessibilityRole="alert" style={{ color: C.red }}>
+                    {error}
+                  </Text>
+                )}
+                {unsaved && <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>}
+                <View style={{ ...row, gap: 12, marginTop: 12 }}>
+                  {step > 0 && <Button variant="soft" label="上一步" onPress={() => move(step - 1)} />}
+                  <Button
+                    style={{ flex: 1 }}
+                    label={step === 4 ? (demo ? '生成我的计划' : '保存档案') : '下一步'}
+                    onPress={() => next()}
+                  />
+                </View>
+              </Card>
+            )}
+          </View>
         </ScrollView>
-        <View style={styles.navButtons}>
-          {currentStep > 1 && <CustomButton title="上一步" type="secondary" onPress={prevStep} style={styles.navButton} />}
-          <CustomButton title={currentStep === totalSteps ? '完成' : '下一步'} onPress={handleNext} style={styles.navButton} />
-        </View>
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
-};
-
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bg },
-  container: { flex: 1, paddingHorizontal: spacing.xl, paddingTop: spacing.xl },
-  content: { flex: 1 },
-  stepTitle: { fontSize: fontSizes.xl, fontWeight: '600', color: colors.text, marginBottom: spacing.xxl, textAlign: 'center' },
-  hint: { fontSize: fontSizes.sm, color: colors.textLight, textAlign: 'center', marginBottom: spacing.xl },
-  inputGroup: { marginBottom: spacing.xl },
-  inputLabel: { fontSize: fontSizes.sm, color: colors.text, marginBottom: spacing.sm, fontWeight: '500' },
-  input: { paddingVertical: spacing.lg, paddingHorizontal: spacing.xl, fontSize: fontSizes.md, borderWidth: 2, borderColor: colors.border, borderRadius: borderRadius.sm, backgroundColor: colors.cardBg, color: colors.text },
-  navButtons: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.xl, paddingBottom: spacing.xxl },
-  navButton: { flex: 1 },
+}
+const s = StyleSheet.create({
+  label: { fontSize: 16, fontWeight: '600', color: C.ink },
+  chip: {
+    ...row,
+    gap: 5,
+    borderRadius: 12,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: C.line,
+  },
 });
-
-export default SetupScreen;

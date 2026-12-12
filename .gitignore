@@ -11,6 +11,10 @@ dist/
 web-build/
 *.log
 
+# Expo prebuild 生成的本地目录
+/android/
+/ios/
+
 # 原生构建产物
 android/app/build/
 android/build/

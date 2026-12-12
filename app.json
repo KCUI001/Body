@@ -2,42 +2,46 @@
   "expo": {
     "name": "Body",
     "slug": "body",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "body",
-    "primaryColor": "#4F46E5",
+    "primaryColor": "#315EED",
     "description": "你的专属健身饮食助手",
     "splash": {
-      "backgroundColor": "#4F46E5",
+      "backgroundColor": "#F4F6FA",
       "resizeMode": "contain"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.body.app",
       "infoPlist": {
-        "NSCameraUsageDescription": "用于拍摄食物照片",
-        "NSPhotoLibraryUsageDescription": "用于选择食物照片",
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "buildNumber": "2"
     },
     "android": {
       "package": "com.body.app",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
-        "backgroundColor": "#4F46E5"
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#315EED"
       },
-      "permissions": [
-        "INTERNET",
-        "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+      "permissions": [],
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/icon.png"
     },
-    "plugins": []
+    "plugins": [],
+    "icon": "./assets/icon.png"
   }
 }

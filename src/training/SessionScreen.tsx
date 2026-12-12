@@ -1,0 +1,431 @@
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ShieldAlert, Timer } from 'lucide-react-native';
+import { areas, updateRecovery } from '../metrics/model';
+import { useBody } from '../store/body';
+import type { Area } from '../types';
+import { between, Button, C, Card, fieldStyle, figures, Hint, Link, row, Tap, Title } from '../ui';
+import { dateLabel, today } from '../utils/date';
+import {
+  finishTraining,
+  getSession,
+  pending,
+  recordSet,
+  replaceCurrent,
+  skipRest,
+  stopTraining,
+  undoAdjustment,
+  undoSet,
+  type Exercise,
+  type Fatigue,
+  type Pain,
+  type TrainingData,
+} from './model';
+
+type Props = { date: string; onWeek: () => void; onHistory: () => void };
+
+function target(x: Exercise) {
+  return x.unit === '秒' && x.reps % 60 === 0 ? x.reps / 60 + ' 分钟' : x.reps + ' ' + x.unit;
+}
+
+export default function SessionScreen({ date, onWeek, onHistory }: Props) {
+  const { profile, training, patch, blocked } = useBody();
+  const [ending, setEnding] = useState(false);
+  const session = getSession(profile, training, date);
+  const log = training.logs[date];
+  const current = pending(session);
+  const preview = date !== today();
+  const save = (next: TrainingData) => patch({ training: next });
+  const pain = () => save(stopTraining(profile, training, date));
+  if (blocked) return null;
+  if (log?.status === 'pain') return <PainForm date={date} />;
+
+  if (session.rest || session.completed || session.stopped)
+    return (
+      <Card>
+        <Title>{session.completed ? '训练已结束' : session.stopped ? '训练已停止' : session.title}</Title>
+        <Hint>
+          {dateLabel(date)}
+          {log ? '　已记录 ' + session.done + ' / ' + session.total + ' 组' : ''}
+        </Hint>
+        <Text style={s.copy}>{session.note}</Text>
+        {!!log?.pain && (
+          <Hint>已标记{log.pain.area}部受限。之后的计划会避开相关动作，可在「身体」更新恢复情况。</Hint>
+        )}
+        {!!log?.adjustment?.delta && !log.adjustment.undone && (
+          <Button label="撤销调整" variant="soft" onPress={() => save(undoAdjustment(training, date))} />
+        )}
+        <Button label="查看周计划" onPress={onWeek} />
+        {!!log && <Link label="查看训练日志" onPress={onHistory} arrow />}
+      </Card>
+    );
+  if (!preview && (ending || !current))
+    return (
+      <Feedback
+        done={session.done}
+        total={session.total}
+        onPain={pain}
+        onBack={() => {
+          if (!current) save(undoSet(training, date));
+          setEnding(false);
+        }}
+        onFinish={(fatigue) => save(finishTraining(training, date, fatigue, profile.skipped.includes(3)))}
+      />
+    );
+
+  return (
+    <View style={s.stack}>
+      {!preview && current && (
+        <Card>
+          <View style={[between, s.wrap]}>
+            <Title>{current.exercise.name}</Title>
+            <Tap onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 36 }]}>
+              <ShieldAlert size={17} color={C.red} />
+              <Text style={s.alert}>疼痛或不适</Text>
+            </Tap>
+          </View>
+          <View style={{ gap: 6 }}>
+            <View style={[between, s.wrap]}>
+              <Hint>
+                第 {current.index + 1} / {current.exercise.sets} 组　{current.exercise.muscle}
+              </Hint>
+              <Hint>
+                已做 {session.done} / {session.total} 组
+              </Hint>
+            </View>
+            <View style={[row, { gap: 4 }]}>
+              {session.exercises.map((x) => {
+                const count = log?.sets.filter((r) => r.pattern === x.pattern).length ?? 0;
+                return (
+                  <View key={x.name} style={[s.track, { flex: x.sets }]}>
+                    <View
+                      style={{ width: `${(100 * count) / x.sets}%`, height: 6, backgroundColor: C.blue }}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+          {!!session.note && <Hint>{session.note}</Hint>}
+          <SetEditor
+            key={session.done + current.exercise.name}
+            exercise={current.exercise}
+            restUntil={log?.restUntil ?? 0}
+            previousKg={
+              log?.sets
+                .slice()
+                .reverse()
+                .find((x) => x.name === current.exercise.name)?.kg ?? 0
+            }
+            onSkip={() => save(skipRest(training, date))}
+            onSwap={() => save(replaceCurrent(profile, training, date))}
+            onRecord={(reps, kg) => save(recordSet(profile, training, date, reps, kg))}
+          />
+          {session.done > 0 ? (
+            <View style={between}>
+              <Link label="撤销上一组" onPress={() => save(undoSet(training, date))} />
+              <Link label="提前结束" onPress={() => setEnding(true)} />
+            </View>
+          ) : (
+            <Hint>先热身，再开始第一组。按实际完成的次数或时长记录。</Hint>
+          )}
+        </Card>
+      )}
+      <Card style={{ gap: 12 }}>
+        <View style={[between, s.wrap]}>
+          <Title>{session.title}</Title>
+          <Hint>
+            {session.minutes} 分钟　{session.exercises.length} 个动作
+          </Hint>
+        </View>
+        {preview && (
+          <Hint>
+            {dateLabel(date)}　{date > today() ? '预览，训练当天可记录。' : '已过期，训练记录请看日志。'}
+            {session.note}
+          </Hint>
+        )}
+        {session.exercises.map((x) => (
+          <ActionRow
+            key={x.name}
+            exercise={x}
+            active={current?.exercise === x && !preview}
+            count={log?.sets.filter((r) => r.pattern === x.pattern).length ?? 0}
+          />
+        ))}
+        <View style={[between, s.wrap]}>
+          <Link label="返回周计划" onPress={onWeek} />
+          <Link label="查看训练日志" onPress={onHistory} arrow />
+        </View>
+      </Card>
+      <Hint>
+        预计时间含热身、组间休息和放松。动作参考 Body 资料库「健身与力量训练」、ACSM 2026、NHS 居家力量练习及
+        Mayo Clinic 核心训练。仅供健康成年人参考，非医疗建议。
+      </Hint>
+    </View>
+  );
+}
+
+function SetEditor({
+  exercise: x,
+  restUntil,
+  previousKg,
+  onSkip,
+  onSwap,
+  onRecord,
+}: {
+  exercise: Exercise;
+  restUntil: number;
+  previousKg: number;
+  onSkip: () => void;
+  onSwap: () => void;
+  onRecord: (reps: number, kg: number) => void;
+}) {
+  const [now, setNow] = useState(Date.now);
+  const [reps, setReps] = useState(String(x.reps));
+  const [kg, setKg] = useState(String(previousKg));
+  const [swap, setSwap] = useState(false);
+  const resting = restUntil > now;
+  const seconds = Math.ceil((restUntil - now) / 1000);
+  useEffect(() => {
+    if (!resting) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [resting]);
+
+  const invalidWeight = !/^\d+([.,]\d{1,2})?$/.test(kg) || Number(kg.replace(',', '.')) > 500;
+  const max = x.unit === '秒' ? 7200 : 300;
+  const invalidReps = !/^\d+$/.test(reps) || Number(reps) < 1 || Number(reps) > max;
+  return (
+    <>
+      {resting && (
+        <View style={[between, s.wrap]}>
+          <View style={[row, { gap: 8 }]}>
+            <Timer color={C.blue} size={22} />
+            <Text style={s.blue}>组间休息</Text>
+            <Text style={[figures, { color: C.blue, fontSize: 24 }]}>
+              {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+            </Text>
+          </View>
+          <Link label="结束休息" onPress={onSkip} />
+        </View>
+      )}
+      <View style={{ gap: 6 }}>
+        <Text style={s.copy}>{x.tip}</Text>
+        <Hint>{x.mistake}</Hint>
+      </View>
+      <View style={[between, s.wrap]}>
+        <Hint>
+          {x.weight}　{target(x)}　休息 {x.rest} 秒
+        </Hint>
+        <Tap
+          onPress={() => setSwap(!swap)}
+          style={[row, { gap: 6, minHeight: 38 }]}
+          accessibilityState={{ expanded: swap }}
+        >
+          <ArrowLeftRight color={C.blue} size={16} />
+          <Text style={s.blue}>换动作</Text>
+        </Tap>
+      </View>
+      {swap && (
+        <View style={{ gap: 8 }}>
+          <Hint>{x.reason} 已完成的组会保留。</Hint>
+          <Button variant="soft" label={'换成' + x.alternative} onPress={onSwap} />
+        </View>
+      )}
+      {!resting && (
+        <>
+          <View style={[row, { gap: 12 }]}>
+            <View style={s.field}>
+              <Hint>{x.unit === '次' ? '次数' : '时间（秒）'}</Hint>
+              <TextInput
+                accessibilityLabel={x.unit === '次' ? '实际次数' : '实际秒数'}
+                value={reps}
+                onChangeText={setReps}
+                style={s.value}
+                selectTextOnFocus
+                keyboardType="number-pad"
+              />
+            </View>
+            {x.unit === '次' && (
+              <View style={s.field}>
+                <Hint>总负重（kg）</Hint>
+                <TextInput
+                  accessibilityLabel="总负重（kg）"
+                  value={kg}
+                  onChangeText={setKg}
+                  style={s.value}
+                  selectTextOnFocus
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            )}
+          </View>
+          {invalidReps ? (
+            <Text style={s.alert}>请输入 1 到 {max} 之间的整数。</Text>
+          ) : (
+            invalidWeight && (
+              <Text style={s.alert}>负重请填 0 到 500 之间的数，可保留两位小数。徒手填 0。</Text>
+            )
+          )}
+          <Button
+            label="完成本组"
+            disabled={invalidReps || invalidWeight}
+            onPress={() => onRecord(Number(reps), Number(kg.replace(',', '.')))}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function ActionRow({ exercise: x, active, count }: { exercise: Exercise; active: boolean; count: number }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={s.entry}>
+      <Tap
+        style={[row, { gap: 12 }]}
+        onPress={() => setExpanded(!expanded)}
+        accessibilityState={{ expanded }}
+      >
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={[s.copy, { color: active ? C.blue : C.ink, fontWeight: '600' }]}>
+            {x.name}
+            {active ? '　当前' : ''}
+          </Text>
+          <Hint>
+            {x.sets} 组 × {target(x)}　休息 {x.rest} 秒
+          </Hint>
+        </View>
+        {count === x.sets && <Check color={C.green} size={18} />}
+        {expanded ? <ChevronUp color={C.muted} size={18} /> : <ChevronDown color={C.muted} size={18} />}
+      </Tap>
+      {expanded && (
+        <View style={{ gap: 5 }}>
+          <Hint>
+            {x.muscle}　{x.weight}
+          </Hint>
+          <Text style={s.copy}>{x.tip}</Text>
+          <Hint>{x.mistake}</Hint>
+          <Hint>
+            替代动作　{x.alternative}。{x.reason}
+          </Hint>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Feedback({
+  done,
+  total,
+  onPain,
+  onFinish,
+  onBack,
+}: {
+  done: number;
+  total: number;
+  onPain: () => void;
+  onBack: () => void;
+  onFinish: (fatigue: Fatigue) => void;
+}) {
+  const [fatigue, setFatigue] = useState<Fatigue>('适中');
+  return (
+    <Card>
+      <Title>这次训练感觉如何？</Title>
+      <Hint>
+        已记录 {done} / {total} 组。{done === total ? '整课已做完。' : '没做完的组不会计入训练量。'}
+      </Hint>
+      <Options values={['轻松', '适中', '很累']} value={fatigue} select={setFatigue} />
+      <Button variant="danger" label="有疼痛或不适" onPress={onPain} />
+      <Button label="没有不适，结束训练" onPress={() => onFinish(fatigue)} />
+      <Link label={done === total ? '撤销最后一组' : '继续训练'} onPress={onBack} />
+    </Card>
+  );
+}
+
+function PainForm({ date }: { date: string }) {
+  const { training, profile, metrics, patch, stop } = useBody();
+  const [area, setArea] = useState<Area>();
+  const submit = (level: Pain['level']) => {
+    if (!area) return;
+    const severity = level === '剧烈' ? '重度' : level === '明显' ? '中度' : '轻度';
+    const update = updateRecovery(metrics, profile.restrictions, area, severity, '受限', date);
+    patch({
+      profile: { ...profile, restrictions: update.restrictions },
+      metrics: update.metrics,
+      training: stopTraining(profile, training, date, { area, level }),
+    });
+    if (update.stop || area === '其他' || level === '明显') stop('injury');
+  };
+  return (
+    <Card>
+      <Title style={{ color: C.red }}>已停止训练</Title>
+      <Text style={s.copy}>
+        如果胸痛、气促、晕厥、突然麻木无力、关节剧痛或无法负重，请立即就医。紧急情况请拨打当地急救电话。
+      </Text>
+      <Button
+        variant="danger"
+        label="有以上情况，暂停所有计划"
+        onPress={() => {
+          patch({ training: stopTraining(profile, training, date, undefined, true) });
+          stop('urgent');
+        }}
+      />
+      <Text style={s.copy}>哪里不舒服？</Text>
+      <Options values={areas} value={area} select={setArea} />
+      {!!area && (
+        <>
+          <Text style={s.copy}>疼痛有多强？</Text>
+          <Hint>选好后就会记录，并在「身体」标记受限。恢复运动前请先接受专业评估。</Hint>
+          <Options values={['轻微', '明显', '剧烈']} select={submit} />
+        </>
+      )}
+    </Card>
+  );
+}
+
+function Options<T extends string>({
+  values,
+  value,
+  select,
+}: {
+  values: T[];
+  value?: T;
+  select: (option: T) => void;
+}) {
+  return (
+    <View style={[row, s.wrap]}>
+      {values.map((option) => (
+        <Tap
+          key={option}
+          accessibilityState={{ selected: option === value }}
+          onPress={() => select(option)}
+          style={[s.option, { backgroundColor: value === option ? C.blue : C.bg }]}
+        >
+          <Text style={{ fontWeight: '600', color: value === option ? 'white' : C.ink }}>{option}</Text>
+        </Tap>
+      ))}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  stack: { gap: 16 },
+  wrap: { flexWrap: 'wrap', gap: 8 },
+  copy: { fontSize: 16, lineHeight: 24, color: C.ink },
+  blue: { fontSize: 15, color: C.blue, fontWeight: '600' },
+  alert: { fontSize: 14, color: C.red, fontWeight: '600' },
+  track: { backgroundColor: C.line, borderRadius: 4, overflow: 'hidden' },
+  entry: { borderTopWidth: 1, borderColor: C.line, gap: 10, paddingTop: 12 },
+  field: { flex: 1, gap: 6 },
+  value: { ...fieldStyle, ...figures, fontSize: 22 },
+  option: {
+    flexGrow: 1,
+    minWidth: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    minHeight: 46,
+    borderRadius: 12,
+  },
+});
