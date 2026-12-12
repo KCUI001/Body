@@ -71,6 +71,7 @@ test('缺项可补填，未估算时记餐仍显示实际摄入，不给出练�
   await text(page, '下一步').click();
   for (let i = 0; i < 4; i++) await text(page, '跳过这一步').click();
   await expect(text(page, '档案待补充 · 已填 25%')).toBeVisible();
+  await expect(text(page, '暂无营养目标，仅显示实际摄入。')).toBeVisible();
   await expect(text(page, '身高、体重、运动目标、训练条件、健康限制、饮食偏好')).toBeVisible();
   await expect(page.getByLabel('记录早餐')).toContainText('未记录');
   await text(page, '去补填').click();

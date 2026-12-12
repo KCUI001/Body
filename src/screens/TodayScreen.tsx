@@ -164,7 +164,7 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
             </Hint>
           </View>
         ) : (
-          <Hint>暂不估算营养目标，仍可记餐。</Hint>
+          <Hint>暂无营养目标，仅显示实际摄入。</Hint>
         )}
       </View>
       {missingFields.length > 0 ? (
