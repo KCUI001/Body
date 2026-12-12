@@ -57,7 +57,7 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
           >
             <ChevronLeft color={C.ink} size={20} />
           </Tap>
-          <View style={{ alignItems: 'center', gap: 4 }}>
+          <View style={{ alignItems: 'center', gap: 4, flex: 1 }}>
             <Title style={[figures, { fontSize: 17 }]}>
               {short(first)} – {short(days[6].day)}
             </Title>
@@ -72,11 +72,11 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
         {days.map((item) => {
           const current = item.day === now;
           const actionable = current && !item.completed && !item.rest && !item.stopped;
-          const status = item.stopped ? '已停止' : item.started ? '已记录' : item.day < now ? '未记录' : '';
+          const status = item.stopped ? '已停止' : item.started ? '' : item.day < now ? '未记录' : '';
           return (
             <Tap key={item.day} style={[row, s.day]} onPress={() => onMode('session', item.day)}>
               <View style={[s.date, current && { backgroundColor: C.blue }]}>
-                <Text style={{ color: current ? 'white' : C.muted, fontSize: 12, fontWeight: '600' }}>
+                <Text style={{ color: current ? 'white' : C.muted, fontSize: 15, fontWeight: '600' }}>
                   {current ? '今天' : '周' + '日一二三四五六'[localDate(item.day).getDay()]}
                 </Text>
                 <Text style={[figures, { fontSize: 18, color: current ? 'white' : C.ink }]}>
@@ -89,7 +89,9 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
                 </Text>
                 {!item.rest && (
                   <Hint>
-                    {item.minutes} 分钟　{item.total} 组
+                    {item.started
+                      ? `已记 ${item.done} / ${item.total} 组`
+                      : `${item.minutes} 分钟 · ${item.total} 组`}
                   </Hint>
                 )}
               </View>
@@ -110,11 +112,7 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
           );
         })}
       </Card>
-      <Hint>
-        {profile.experience} · {profile.skipped.includes(3) ? '入门徒手' : profile.equipment}　每周{' '}
-        {profile.days} 天，每次最多 {profile.minutes} 分钟。
-        {planned < profile.days ? '因身体限制，部分训练日改为休息。' : ''}
-      </Hint>
+      {planned < profile.days && <Hint>因身体限制，部分训练日改为休息。</Hint>}
     </View>
   );
 }
@@ -153,7 +151,6 @@ function Logbook({ onBack }: { onBack: () => void }) {
       {!dates.length ? (
         <Card>
           <Title>还没记录过训练</Title>
-          <Hint>跟练时，每做完一组都会自动记在这里。</Hint>
           <Button label="查看训练安排" onPress={onBack} />
         </Card>
       ) : (
@@ -166,7 +163,9 @@ function Logbook({ onBack }: { onBack: () => void }) {
                 accessibilityState={{ selected: muscle === filter }}
                 style={[s.filter, { backgroundColor: muscle === filter ? C.blue : 'white' }]}
               >
-                <Text style={{ color: muscle === filter ? 'white' : C.muted, fontWeight: '600' }}>
+                <Text
+                  style={{ color: muscle === filter ? 'white' : C.muted, fontWeight: '600', fontSize: 16 }}
+                >
                   {muscle}
                 </Text>
               </Tap>
@@ -182,9 +181,9 @@ function Logbook({ onBack }: { onBack: () => void }) {
               >
                 <ChevronLeft color={C.ink} size={20} />
               </Tap>
-              <View style={{ alignItems: 'center', gap: 3 }}>
+              <View style={{ alignItems: 'center', gap: 3, flex: 1 }}>
                 <Title style={{ fontSize: 17 }}>{period === 0 ? '近 4 周训练量' : '训练量'}</Title>
-                <Hint>
+                <Hint style={{ textAlign: 'center' }}>
                   {begin.slice(0, 4)}/{short(begin)} – {short(end)}
                 </Hint>
               </View>
@@ -209,13 +208,15 @@ function Logbook({ onBack }: { onBack: () => void }) {
                       borderRadius: 5,
                     }}
                   />
-                  <Hint>{short(start)} 起</Hint>
+                  <Text accessibilityLabel={short(start) + ' 起'} style={{ color: C.muted, fontSize: 15 }}>
+                    {short(start)}
+                  </Text>
                 </View>
               ))}
             </View>
           </Card>
           <Card style={{ gap: 0, paddingVertical: 6 }}>
-            {!filtered.length && <Hint style={{ paddingVertical: 14 }}>这段时间没有符合条件的记录。</Hint>}
+            {!filtered.length && <Hint style={{ paddingVertical: 14 }}>此时段暂无记录</Hint>}
             {filtered.map(({ date, sets }, i) => {
               const log = logs[date];
               const volume = sets.reduce((sum, set) => sum + (set.unit === '次' ? set.reps * set.kg : 0), 0);
@@ -282,7 +283,7 @@ export function LogDetails({ log, filter = '全部' }: { log: TrainingLog; filte
         (set, i) =>
           (filter === '全部' || set.muscle === filter) && (
             <View key={i} style={[between, s.wrap]}>
-              <Text style={{ color: C.ink }}>
+              <Text style={{ color: C.ink, fontSize: 16 }}>
                 {i + 1}. {set.name}
               </Text>
               <Hint>
@@ -308,9 +309,9 @@ const s = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: C.bg,
   },
-  link: { fontWeight: '600', color: C.blue, fontSize: 15 },
-  name: { fontSize: 16, fontWeight: '600', color: C.ink },
-  day: { minHeight: 76, gap: 14, paddingVertical: 10, borderTopWidth: 1, borderColor: C.line },
+  link: { fontWeight: '600', color: C.blue, fontSize: 16 },
+  name: { fontSize: 17, fontWeight: '600', color: C.ink },
+  day: { minHeight: 76, gap: 12, paddingVertical: 10, borderTopWidth: 1, borderColor: C.line },
   date: {
     minWidth: 46,
     minHeight: 52,

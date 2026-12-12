@@ -8,10 +8,7 @@ import {
   ChevronRight,
   Clock3,
   Droplets,
-  Dumbbell,
-  Flame,
   Layers,
-  Leaf,
   Lightbulb,
   Moon,
   PersonStanding,
@@ -34,9 +31,9 @@ type Props = {
   setup: () => void;
 };
 const habits = [
-  ['饮水', '记得补水', Droplets, '#3383EE', '#E8F3FF'],
-  ['拉伸', '放松肌肉', PersonStanding, '#E7792E', '#FFF1E4'],
-  ['睡眠', '按时休息', Moon, '#8054D7', '#F1EDFF'],
+  ['饮水', Droplets, '#3383EE', '#E8F3FF'],
+  ['拉伸', PersonStanding, '#E7792E', '#FFF1E4'],
+  ['睡眠', Moon, '#8054D7', '#F1EDFF'],
 ] as const;
 function useLayout() {
   const { width, fontScale } = useWindowDimensions();
@@ -44,6 +41,7 @@ function useLayout() {
     wide: width >= 1050 && fontScale < 1.4,
     small: width < 540,
     tiny: width < 375 || fontScale >= 1.25,
+    enlarged: fontScale > 1.15,
   };
 }
 function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
@@ -61,7 +59,6 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
         : t.started
           ? '继续训练'
           : '开始训练';
-  const Ink = t.rest ? Leaf : Dumbbell;
   return (
     <ImageBackground
       source={t.rest ? require('../../assets/rest.jpg') : require('../../assets/run.jpg')}
@@ -80,24 +77,21 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
           gap: small ? 14 : 22,
         }}
       >
-        <View style={[row, { gap: 7 }]}>
-          <Ink color="white" size={18} />
-          <Text style={s.white}>
-            {ended ? (t.completed ? '训练已结束' : '已停止') : now ? '今日训练' : '训练安排'}
-          </Text>
-        </View>
         <View style={{ gap: 11, width: '67%' }}>
+          {ended && <Text style={s.white}>{t.completed ? '训练已结束' : '训练已停止'}</Text>}
           <Text style={{ color: 'white', fontWeight: '800', fontSize: tiny ? 22 : small ? 25 : 34 }}>
             {t.title}
           </Text>
           {t.rest ? (
-            <Text style={s.white}>{t.note}</Text>
+            t.title !== '休息日' && <Text style={s.white}>{t.note}</Text>
           ) : (
             <View style={[row, { gap: small ? 10 : 18, flexWrap: 'wrap' }]}>
-              <View style={[row, { gap: 5 }]}>
-                <Clock3 size={16} color="#fff" />
-                <Text style={s.white}>{t.minutes} 分钟</Text>
-              </View>
+              {!ended && (
+                <View style={[row, { gap: 5 }]}>
+                  <Clock3 size={17} color="#fff" />
+                  <Text style={s.white}>{t.minutes} 分钟</Text>
+                </View>
+              )}
               <View style={[row, { gap: 5 }]}>
                 <Layers size={16} color="#fff" />
                 <Text style={s.white}>
@@ -135,65 +129,73 @@ const macros = [
 ] as const;
 function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) {
   const { food, profile, training } = useBody();
-  const { small, tiny } = useLayout();
+  const { small, tiny, enlarged } = useLayout();
   const eaten = totals(food, date);
   const target = targetsFor(profile, getSession(profile, training, date).rest);
   const remaining = target ? target.kcal - eaten.kcal : null;
-  const size = tiny ? 110 : small ? 126 : 150;
+  const size = tiny ? 108 : small ? 126 : 150;
+  const showRing = !!target && !enlarged && eaten.kcal < 10000;
   const progress = target ? Math.min(1, eaten.kcal / target.kcal) : 0;
   return (
     <Card
       style={{ padding: small ? 17 : 24, gap: small ? 16 : 21, flexGrow: 1, justifyContent: 'space-between' }}
     >
-      <View style={between}>
+      <View style={[between, s.wrap]}>
         <Title>{date === today() ? '今日营养' : '营养记录'}</Title>
         <Link label="饮食详情" arrow onPress={() => eat()} />
       </View>
-      <View style={[row, { gap: tiny ? 12 : small ? 21 : 36, paddingHorizontal: small ? 0 : 8 }]}>
-        <View style={{ alignItems: 'center', justifyContent: 'center', width: size, minHeight: size }}>
-          <Svg viewBox="0 0 160 160" width={size} height={size} style={StyleSheet.absoluteFill}>
-            <Circle cx={80} cy={80} r={72} stroke="#E9EFFB" fill="none" strokeWidth={12} />
-            {progress > 0 && (
-              <Circle
-                cx={80}
-                cy={80}
-                r={72}
-                stroke={C.blue}
-                fill="none"
-                strokeLinecap="round"
-                strokeWidth={12}
-                strokeDasharray={[Math.PI * 144, Math.PI * 144]}
-                strokeDashoffset={Math.PI * 144 * (1 - progress)}
-                transform="rotate(-90 80 80)"
-              />
-            )}
-          </Svg>
-          <Flame color={C.blue} fill={C.blue} size={tiny ? 16 : 21} />
-          <Text style={[figures, { fontSize: tiny ? 23 : small ? 27 : 32 }]}>
+      <View style={[showRing && row, { gap: !showRing || tiny ? 12 : small ? 21 : 36 }]}>
+        <View
+          style={
+            showRing
+              ? { alignItems: 'center', justifyContent: 'center', width: size, height: size }
+              : [row, s.wrap]
+          }
+        >
+          {showRing && (
+            <Svg viewBox="0 0 160 160" width={size} height={size} style={StyleSheet.absoluteFill}>
+              <Circle cx={80} cy={80} r={72} stroke="#E9EFFB" fill="none" strokeWidth={12} />
+              {progress > 0 && (
+                <Circle
+                  cx={80}
+                  cy={80}
+                  r={72}
+                  stroke={C.blue}
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeWidth={12}
+                  strokeDasharray={[Math.PI * 144, Math.PI * 144]}
+                  strokeDashoffset={Math.PI * 144 * (1 - progress)}
+                  transform="rotate(-90 80 80)"
+                />
+              )}
+            </Svg>
+          )}
+          <Text style={s.unit}>已摄入</Text>
+          <Text style={[figures, { fontSize: tiny ? 22 : small ? 27 : 32 }]}>
             {eaten.kcal.toLocaleString('en-US')}
           </Text>
-          <Text style={{ fontSize: tiny ? 11 : 12, color: C.muted }}>已摄入千卡</Text>
+          <Text style={s.unit}>千卡</Text>
         </View>
-        <View style={{ flex: 1, gap: small ? 13 : 18 }}>
+        <View style={{ flex: showRing ? 1 : undefined, gap: small ? 12 : 17 }}>
           {macros.map(([key, name, color]) => (
             <View key={key} style={{ gap: 7 }}>
               <View style={[between, { flexWrap: 'wrap' }]}>
-                <Text style={{ fontSize: tiny ? 13 : 14, color: C.ink, fontWeight: '600' }}>{name}</Text>
-                <Text style={{ fontSize: tiny ? 12 : 14, color: C.muted }}>
-                  <Text style={{ fontWeight: '700', color: C.ink }}>{Math.round(eaten[key])}</Text>
-                  {target ? ' / ' + target[key] : ''} g
-                </Text>
+                <Text style={{ fontSize: 15, color: C.ink, fontWeight: '600' }}>{name}</Text>
+                <Text style={{ fontSize: 15, color: C.muted }}>{Math.round(eaten[key])} g</Text>
               </View>
-              <View style={{ height: 7, borderRadius: 6, backgroundColor: C.bg }}>
-                <View
-                  style={{
-                    borderRadius: 6,
-                    height: 7,
-                    backgroundColor: color,
-                    width: target ? `${Math.min(100, (100 * eaten[key]) / target[key])}%` : '0%',
-                  }}
-                />
-              </View>
+              {target && (
+                <View style={{ height: 7, borderRadius: 6, backgroundColor: C.bg }}>
+                  <View
+                    style={{
+                      borderRadius: 6,
+                      height: 7,
+                      backgroundColor: color,
+                      width: `${Math.min(100, (100 * eaten[key]) / target[key])}%`,
+                    }}
+                  />
+                </View>
+              )}
             </View>
           ))}
         </View>
@@ -209,16 +211,23 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
           </Hint>
         </View>
       ) : (
-        <Tap onPress={setup}>
-          <Hint>当前只记录摄入量。查看档案和估算条件</Hint>
-        </Tap>
+        <Link label="查看营养目标估算条件" arrow onPress={setup} />
       )}
       <View
-        style={[between, { borderTopWidth: 1, borderTopColor: C.line, paddingTop: small ? 14 : 21, gap: 8 }]}
+        style={[
+          between,
+          {
+            alignItems: small || enlarged ? 'flex-start' : 'center',
+            borderTopWidth: 1,
+            borderTopColor: C.line,
+            paddingTop: small ? 14 : 21,
+            gap: 8,
+          },
+        ]}
       >
-        {meals.slice(0, 3).map((meal, i) => {
+        {meals.slice(0, 3).map((meal) => {
+          const logged = !!food.log[date]?.[meal]?.length;
           const kcal = totals(food, date, meal).kcal;
-          const aim = target ? Math.round(target.kcal * [0.3, 0.4, 0.3][i]) : 0;
           return (
             <Tap
               key={meal}
@@ -228,20 +237,19 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
                 flex: 1,
                 gap: small ? 5 : 10,
                 alignItems: 'center',
-                flexDirection: small ? 'column' : 'row',
+                flexDirection: small || enlarged ? 'column' : 'row',
                 justifyContent: 'center',
               }}
             >
               <Bowl meal={meal} size={small ? 40 : 48} />
-              <View style={{ gap: 4, alignItems: small ? 'center' : 'flex-start' }}>
+              <View
+                style={{ gap: 4, alignItems: small || enlarged ? 'center' : 'flex-start', maxWidth: '100%' }}
+              >
                 <View style={{ ...row, gap: 4 }}>
                   <Text style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>{meal}</Text>
-                  {!kcal && date <= today() && <Plus color={C.blue} size={15} />}
+                  {!logged && date <= today() && <Plus color={C.blue} size={15} />}
                 </View>
-                <Text style={{ fontSize: 12, color: C.muted }}>
-                  {kcal || 0}
-                  {aim ? ' / ' + aim : ''} 千卡
-                </Text>
+                {logged && <Text style={[s.unit, { textAlign: 'center' }]}>{kcal} 千卡</Text>}
               </View>
             </Tap>
           );
@@ -259,7 +267,7 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
   const planned = days.filter((d) => !getSession(profile, training, d).rest).length;
   return (
     <Card style={{ padding: small ? 14 : 22, gap: 14 }}>
-      <View style={between}>
+      <View style={[between, s.wrap]}>
         <Title>{days.includes(now) ? '本周训练' : localDate(date).getMonth() + 1 + '月训练'}</Title>
         <View style={[row, { gap: 8 }]}>
           {date !== now && <Link label="回到今天" onPress={() => setDate(now)} />}
@@ -301,7 +309,7 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
                 backgroundColor: selected ? C.blue : 'transparent',
               }}
             >
-              <Text style={{ fontSize: 13, color: selected ? 'white' : C.muted }}>{'一二三四五六日'[i]}</Text>
+              <Text style={{ fontSize: 15, color: selected ? 'white' : C.muted }}>{'一二三四五六日'[i]}</Text>
               <Text style={[figures, { fontSize: 17, color: selected ? 'white' : C.ink }]}>
                 {localDate(d).getDate()}
               </Text>
@@ -333,7 +341,7 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
         </Hint>
         <View style={[row, { gap: 6 }]}>
           <View style={{ height: 6, width: 6, borderRadius: 3, backgroundColor: C.blue }} />
-          <Hint style={{ fontSize: 13 }}>训练日</Hint>
+          <Hint>训练日</Hint>
         </View>
       </View>
     </Card>
@@ -349,12 +357,12 @@ function Habits({ date }: { date: string }) {
   }
   return (
     <Card style={{ gap: 10, padding: 22, flexGrow: 1, justifyContent: 'space-between' }}>
-      <View style={between}>
+      <View style={[between, s.wrap]}>
         <Title>习惯打卡</Title>
         <Link label={history ? '收起' : '历史记录'} arrow={!history} onPress={() => show(!history)} />
       </View>
       {future && <Hint>当天可以打卡。</Hint>}
-      {habits.map(([name, hint, Icon, color, bg]) => {
+      {habits.map(([name, Icon, color, bg]) => {
         const done = !!items[name];
         return (
           <Tap
@@ -369,10 +377,7 @@ function Habits({ date }: { date: string }) {
             <View style={{ backgroundColor: bg, padding: 11, borderRadius: 15 }}>
               <Icon size={23} color={color} />
             </View>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={{ fontWeight: '600', fontSize: 16, color: C.ink }}>{name}</Text>
-              <Text style={{ color: C.muted, fontSize: 13 }}>{hint}</Text>
-            </View>
+            <Text style={{ flex: 1, fontWeight: '600', fontSize: 17, color: C.ink }}>{name}</Text>
             <View
               style={{
                 width: 25,
@@ -392,7 +397,7 @@ function Habits({ date }: { date: string }) {
       })}
       {history &&
         Array.from({ length: 7 }, (_, i) => addDays(date, -i)).map((d) => (
-          <View style={between} key={d}>
+          <View style={[between, s.wrap]} key={d}>
             <Hint>{d.slice(5)}</Hint>
             <Hint>
               {habits
@@ -414,27 +419,25 @@ function Reminder({ date }: { date: string }) {
   const copy = t.completed
     ? ['训练已记录。', t.note]
     : t.rest
-      ? ['休息日不用补练。', '计划已在训练课之间留出休息时间。']
+      ? ['休息日不用补练。', '两次训练之间留了恢复时间。']
       : t.started
-        ? ['记下今天练完的感受。', '连续两次训练的完成情况和疲劳程度，会影响下一次的训练量。']
-        : [
-            '训练前先热身，让身体慢慢进入状态。',
-            '这节课安排了' + t.exercises.length + ' 个动作。热身从小幅度的活动开始，有疼痛就停下。',
-          ];
+        ? ['练完后记下感受。', '最近两次的完成情况和疲劳程度会影响下次训练量。']
+        : ['先热身，疼痛时停下。', '从小幅度的活动开始，慢慢进入训练状态。'];
   return (
     <Card style={{ gap: 10, backgroundColor: '#E7EEFF', padding: 22, flexGrow: 1, justifyContent: 'center' }}>
-      <Tap style={between} onPress={() => show(!expanded)} accessibilityState={{ expanded }}>
-        <View style={[row, { gap: 8 }]}>
-          <Lightbulb size={21} color={C.blue} />
-          <Title style={{ color: '#244EC7', fontSize: 17 }}>教练提醒</Title>
-        </View>
+      <Tap
+        style={[row, { gap: 10, minHeight: 40 }]}
+        onPress={() => show(!expanded)}
+        accessibilityState={{ expanded }}
+      >
+        <Lightbulb size={21} color={C.blue} />
+        <Text style={{ color: '#244EC7', fontSize: 16, fontWeight: '600', flex: 1 }}>{copy[0]}</Text>
         <ChevronRight
           color={C.blue}
           size={19}
           style={{ transform: [{ rotate: expanded ? '90deg' : '0deg' }] }}
         />
       </Tap>
-      <Hint style={{ color: '#384D79', fontSize: 15, lineHeight: 24 }}>{copy[0]}</Hint>
       {expanded && (
         <>
           <Hint>{copy[1]}</Hint>
@@ -454,9 +457,7 @@ export default function TodayScreen(props: Props) {
       onPress={setup}
       style={[between, { backgroundColor: 'white', padding: 16, borderRadius: 16, gap: 8 }]}
     >
-      <Hint style={{ flex: 1 }}>
-        档案完成 {completeness(profile)}%。当前使用通用设置，待补充{missing(profile).join('、')}。
-      </Hint>
+      <Hint style={{ flex: 1 }}>通用设置 · 档案待补充（已填 {completeness(profile)}%）</Hint>
       <ArrowRight color={C.blue} size={18} />
     </Tap>
   );
@@ -489,7 +490,9 @@ export default function TodayScreen(props: Props) {
   );
 }
 const s = StyleSheet.create({
-  white: { fontSize: 14, fontWeight: '500', color: 'white' },
+  unit: { fontSize: 14, color: C.muted },
+  wrap: { flexWrap: 'wrap', gap: 6 },
+  white: { fontSize: 16, fontWeight: '500', color: 'white' },
   num: { ...figures, fontSize: 16 },
   chevron: {
     width: 30,

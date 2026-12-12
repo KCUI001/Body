@@ -31,6 +31,7 @@ function target(x: Exercise) {
 export default function SessionScreen({ date, onWeek, onHistory }: Props) {
   const { profile, training, patch, blocked } = useBody();
   const [ending, setEnding] = useState(false);
+  const [planOpen, setPlanOpen] = useState(() => date !== today());
   const session = getSession(profile, training, date);
   const log = training.logs[date];
   const current = pending(session);
@@ -50,7 +51,7 @@ export default function SessionScreen({ date, onWeek, onHistory }: Props) {
         </Hint>
         <Text style={s.copy}>{session.note}</Text>
         {!!log?.pain && (
-          <Hint>已标记{log.pain.area}部受限。之后的计划会避开相关动作，可在「身体」更新恢复情况。</Hint>
+          <Hint>已标记{log.pain.area}部受限，后续会避开相关动作。可在「身体」更新恢复情况。</Hint>
         )}
         {!!log?.adjustment?.delta && !log.adjustment.undone && (
           <Button label="撤销调整" variant="soft" onPress={() => save(undoAdjustment(training, date))} />
@@ -78,19 +79,19 @@ export default function SessionScreen({ date, onWeek, onHistory }: Props) {
       {!preview && current && (
         <Card>
           <View style={[between, s.wrap]}>
-            <Title>{current.exercise.name}</Title>
-            <Tap onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 36 }]}>
+            <Title style={{ fontSize: 23 }}>{current.exercise.name}</Title>
+            <Tap onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 44 }]}>
               <ShieldAlert size={17} color={C.red} />
               <Text style={s.alert}>疼痛或不适</Text>
             </Tap>
           </View>
           <View style={{ gap: 6 }}>
             <View style={[between, s.wrap]}>
+              <Text style={s.blue}>
+                第 {current.index + 1} / {current.exercise.sets} 组
+              </Text>
               <Hint>
-                第 {current.index + 1} / {current.exercise.sets} 组　{current.exercise.muscle}
-              </Hint>
-              <Hint>
-                已做 {session.done} / {session.total} 组
+                全课已做 {session.done} / {session.total} 组
               </Hint>
             </View>
             <View style={[row, { gap: 4 }]}>
@@ -122,45 +123,55 @@ export default function SessionScreen({ date, onWeek, onHistory }: Props) {
             onRecord={(reps, kg) => save(recordSet(profile, training, date, reps, kg))}
           />
           {session.done > 0 ? (
-            <View style={between}>
+            <View style={[between, s.wrap]}>
               <Link label="撤销上一组" onPress={() => save(undoSet(training, date))} />
               <Link label="提前结束" onPress={() => setEnding(true)} />
             </View>
           ) : (
-            <Hint>先热身，再开始第一组。按实际完成的次数或时长记录。</Hint>
+            <Hint>先热身，再按实际完成量记录。</Hint>
           )}
         </Card>
       )}
       <Card style={{ gap: 12 }}>
-        <View style={[between, s.wrap]}>
-          <Title>{session.title}</Title>
-          <Hint>
-            {session.minutes} 分钟　{session.exercises.length} 个动作
-          </Hint>
-        </View>
+        <Tap
+          style={[row, { gap: 8, minHeight: 44 }]}
+          accessibilityState={{ expanded: planOpen }}
+          onPress={() => setPlanOpen(!planOpen)}
+        >
+          <View style={[between, s.wrap, { flex: 1 }]}>
+            <Title>{session.title}</Title>
+            <Hint>
+              {session.minutes} 分钟 · {session.exercises.length} 个动作
+            </Hint>
+          </View>
+          {planOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
+        </Tap>
         {preview && (
           <Hint>
-            {dateLabel(date)}　{date > today() ? '预览，训练当天可记录。' : '已过期，训练记录请看日志。'}
+            {dateLabel(date)}　{date > today() ? '训练当天可记录。' : '往期记录请查看日志。'}
             {session.note}
           </Hint>
         )}
-        {session.exercises.map((x) => (
-          <ActionRow
-            key={x.name}
-            exercise={x}
-            active={current?.exercise === x && !preview}
-            count={log?.sets.filter((r) => r.pattern === x.pattern).length ?? 0}
-          />
-        ))}
+        {planOpen &&
+          session.exercises.map((x) => (
+            <ActionRow
+              key={x.name}
+              exercise={x}
+              active={current?.exercise === x && !preview}
+              count={log?.sets.filter((r) => r.pattern === x.pattern).length ?? 0}
+            />
+          ))}
         <View style={[between, s.wrap]}>
           <Link label="返回周计划" onPress={onWeek} />
           <Link label="查看训练日志" onPress={onHistory} arrow />
         </View>
       </Card>
-      <Hint>
-        预计时间含热身、组间休息和放松。动作参考 Body 资料库「健身与力量训练」、ACSM 2026、NHS 居家力量练习及
-        Mayo Clinic 核心训练。仅供健康成年人参考，非医疗建议。
-      </Hint>
+      {planOpen && (
+        <Hint>
+          预计时间含热身、休息和放松。动作参考 Body 资料库、ACSM 2026、NHS 和 Mayo
+          Clinic。仅供健康成年人参考，非医疗建议。
+        </Hint>
+      )}
     </View>
   );
 }
@@ -209,17 +220,22 @@ function SetEditor({
           <Link label="结束休息" onPress={onSkip} />
         </View>
       )}
-      <View style={{ gap: 6 }}>
-        <Text style={s.copy}>{x.tip}</Text>
-        <Hint>{x.mistake}</Hint>
-      </View>
+      <Text style={s.copy}>
+        {x.tip}
+        {x.mistake}
+      </Text>
       <View style={[between, s.wrap]}>
-        <Hint>
-          {x.weight}　{target(x)}　休息 {x.rest} 秒
-        </Hint>
+        <View style={{ gap: 4 }}>
+          <Text style={s.copy}>
+            目标 {target(x)} · 休息 {x.rest} 秒
+          </Text>
+          <Hint>
+            {x.muscle} · {x.weight}
+          </Hint>
+        </View>
         <Tap
           onPress={() => setSwap(!swap)}
-          style={[row, { gap: 6, minHeight: 38 }]}
+          style={[row, { gap: 6, minHeight: 44 }]}
           accessibilityState={{ expanded: swap }}
         >
           <ArrowLeftRight color={C.blue} size={16} />
@@ -228,7 +244,7 @@ function SetEditor({
       </View>
       {swap && (
         <View style={{ gap: 8 }}>
-          <Hint>{x.reason} 已完成的组会保留。</Hint>
+          <Hint>{x.reason} 保留已完成的组。</Hint>
           <Button variant="soft" label={'换成' + x.alternative} onPress={onSwap} />
         </View>
       )}
@@ -236,7 +252,7 @@ function SetEditor({
         <>
           <View style={[row, { gap: 12 }]}>
             <View style={s.field}>
-              <Hint>{x.unit === '次' ? '次数' : '时间（秒）'}</Hint>
+              <Hint>{x.unit === '次' ? '实际次数' : '实际秒数'}</Hint>
               <TextInput
                 accessibilityLabel={x.unit === '次' ? '实际次数' : '实际秒数'}
                 value={reps}
@@ -293,7 +309,7 @@ function ActionRow({ exercise: x, active, count }: { exercise: Exercise; active:
             {active ? '　当前' : ''}
           </Text>
           <Hint>
-            {x.sets} 组 × {target(x)}　休息 {x.rest} 秒
+            {x.sets} 组 × {target(x)}
           </Hint>
         </View>
         {count === x.sets && <Check color={C.green} size={18} />}
@@ -302,7 +318,7 @@ function ActionRow({ exercise: x, active, count }: { exercise: Exercise; active:
       {expanded && (
         <View style={{ gap: 5 }}>
           <Hint>
-            {x.muscle}　{x.weight}
+            {x.muscle} · {x.weight} · 休息 {x.rest} 秒
           </Hint>
           <Text style={s.copy}>{x.tip}</Text>
           <Hint>{x.mistake}</Hint>
@@ -333,7 +349,7 @@ function Feedback({
     <Card>
       <Title>这次训练感觉如何？</Title>
       <Hint>
-        已记录 {done} / {total} 组。{done === total ? '整课已做完。' : '没做完的组不会计入训练量。'}
+        已记录 {done} / {total} 组
       </Hint>
       <Options values={['轻松', '适中', '很累']} value={fatigue} select={setFatigue} />
       <Button variant="danger" label="有疼痛或不适" onPress={onPain} />
@@ -402,7 +418,9 @@ function Options<T extends string>({
           onPress={() => select(option)}
           style={[s.option, { backgroundColor: value === option ? C.blue : C.bg }]}
         >
-          <Text style={{ fontWeight: '600', color: value === option ? 'white' : C.ink }}>{option}</Text>
+          <Text style={{ fontSize: 16, fontWeight: '600', color: value === option ? 'white' : C.ink }}>
+            {option}
+          </Text>
         </Tap>
       ))}
     </View>
@@ -413,8 +431,8 @@ const s = StyleSheet.create({
   stack: { gap: 16 },
   wrap: { flexWrap: 'wrap', gap: 8 },
   copy: { fontSize: 16, lineHeight: 24, color: C.ink },
-  blue: { fontSize: 15, color: C.blue, fontWeight: '600' },
-  alert: { fontSize: 14, color: C.red, fontWeight: '600' },
+  blue: { fontSize: 16, color: C.blue, fontWeight: '600' },
+  alert: { fontSize: 16, color: C.red, fontWeight: '600' },
   track: { backgroundColor: C.line, borderRadius: 4, overflow: 'hidden' },
   entry: { borderTopWidth: 1, borderColor: C.line, gap: 10, paddingTop: 12 },
   field: { flex: 1, gap: 6 },
