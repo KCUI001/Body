@@ -7,12 +7,13 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "build:apk": "node scripts/android-preview.cjs",
     "build:web": "expo export -p web --output-dir web-build",
     "typecheck": "tsc --noEmit",
     "test": "node --require tsx/cjs --test tests/*.test.cjs",
     "check": "npm run typecheck && npm test",
     "test:web": "playwright test",
-    "format": "prettier --write App.tsx src tests playwright.config.cjs"
+    "format": "prettier --write App.tsx src tests scripts playwright.config.cjs package.json"
   },
   "dependencies": {
     "@expo-google-fonts/manrope": "^0.4.2",
@@ -44,6 +45,10 @@
     "tsx": "^4.20.6",
     "typescript": "~5.3.3"
   },
-  "prettier": {"singleQuote":true,"printWidth":110,"trailingComma":"all"},
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 110,
+    "trailingComma": "all"
+  },
   "private": true
 }
