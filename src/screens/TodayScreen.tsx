@@ -69,57 +69,62 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
         backgroundColor: '#092A65',
         borderRadius: 20,
         overflow: 'hidden',
-        justifyContent: 'space-between',
-        padding: small ? 20 : 30,
-        minHeight: small ? 194 : 258,
-        gap: small ? 14 : 22,
       }}
       imageStyle={{ borderRadius: 20, width: '100%', height: '100%' }}
     >
-      <View style={[row, { gap: 7 }]}>
-        <Ink color="white" size={18} />
-        <Text style={s.white}>
-          {ended ? (t.completed ? '训练已结束' : '已停止') : now ? '今日训练' : '训练安排'}
-        </Text>
-      </View>
-      <View style={{ gap: 11, width: '67%' }}>
-        <Text style={{ color: 'white', fontWeight: '800', fontSize: tiny ? 22 : small ? 25 : 34 }}>
-          {t.title}
-        </Text>
-        {t.rest ? (
-          <Text style={s.white}>{t.note}</Text>
-        ) : (
-          <View style={[row, { gap: small ? 10 : 18, flexWrap: 'wrap' }]}>
-            <View style={[row, { gap: 5 }]}>
-              <Clock3 size={16} color="#fff" />
-              <Text style={s.white}>{t.minutes} 分钟</Text>
-            </View>
-            <View style={[row, { gap: 5 }]}>
-              <Layers size={16} color="#fff" />
-              <Text style={s.white}>
-                {t.started ? t.done + ' / ' + t.total + ' 组' : t.exercises.length + ' 个动作'}
-              </Text>
-            </View>
-          </View>
-        )}
-      </View>
-      <Tap
-        style={[
-          row,
-          {
-            backgroundColor: 'white',
-            alignSelf: 'flex-start',
-            borderRadius: 24,
-            paddingHorizontal: 21,
-            minHeight: 44,
-            gap: 8,
-          },
-        ]}
-        onPress={() => train(!t.rest)}
+      <View
+        style={{
+          justifyContent: 'space-between',
+          padding: small ? 20 : 30,
+          minHeight: small ? 194 : 258,
+          gap: small ? 14 : 22,
+        }}
       >
-        {now && !t.rest && !ended && <Play size={16} color={C.blue} fill={C.blue} />}
-        <Text style={{ color: C.blue, fontSize: 16, fontWeight: '700' }}>{label}</Text>
-      </Tap>
+        <View style={[row, { gap: 7 }]}>
+          <Ink color="white" size={18} />
+          <Text style={s.white}>
+            {ended ? (t.completed ? '训练已结束' : '已停止') : now ? '今日训练' : '训练安排'}
+          </Text>
+        </View>
+        <View style={{ gap: 11, width: '67%' }}>
+          <Text style={{ color: 'white', fontWeight: '800', fontSize: tiny ? 22 : small ? 25 : 34 }}>
+            {t.title}
+          </Text>
+          {t.rest ? (
+            <Text style={s.white}>{t.note}</Text>
+          ) : (
+            <View style={[row, { gap: small ? 10 : 18, flexWrap: 'wrap' }]}>
+              <View style={[row, { gap: 5 }]}>
+                <Clock3 size={16} color="#fff" />
+                <Text style={s.white}>{t.minutes} 分钟</Text>
+              </View>
+              <View style={[row, { gap: 5 }]}>
+                <Layers size={16} color="#fff" />
+                <Text style={s.white}>
+                  {t.started ? t.done + ' / ' + t.total + ' 组' : t.exercises.length + ' 个动作'}
+                </Text>
+              </View>
+            </View>
+          )}
+        </View>
+        <Tap
+          style={[
+            row,
+            {
+              backgroundColor: 'white',
+              alignSelf: 'flex-start',
+              borderRadius: 24,
+              paddingHorizontal: 21,
+              minHeight: 44,
+              gap: 8,
+            },
+          ]}
+          onPress={() => train(!t.rest)}
+        >
+          {now && !t.rest && !ended && <Play size={16} color={C.blue} fill={C.blue} />}
+          <Text style={{ color: C.blue, fontSize: 16, fontWeight: '700' }}>{label}</Text>
+        </Tap>
+      </View>
     </ImageBackground>
   );
 }
@@ -167,7 +172,7 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
           <Text style={[figures, { fontSize: tiny ? 23 : small ? 27 : 32 }]}>
             {eaten.kcal.toLocaleString('en-US')}
           </Text>
-          <Text style={{ fontSize: tiny ? 11 : 12, color: C.muted }}>已摄入 / 千卡</Text>
+          <Text style={{ fontSize: tiny ? 11 : 12, color: C.muted }}>已摄入千卡</Text>
         </View>
         <View style={{ flex: 1, gap: small ? 13 : 18 }}>
           {macros.map(([key, name, color]) => (
@@ -301,7 +306,9 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
                 {localDate(d).getDate()}
               </Text>
               {completed ? (
-                <Check color={selected ? 'white' : C.green} size={11} />
+                <View style={{ height: 6, justifyContent: 'center' }}>
+                  <Check color={selected ? 'white' : C.green} size={13} strokeWidth={2.5} />
+                </View>
               ) : (
                 <View
                   style={{
