@@ -208,6 +208,108 @@ test('缺少受限动作列表的目标不会被提升为默认档案，刷新�
 
 const water = (p) => p.getByRole('checkbox', { name: '饮水', exact: true });
 for (const locks of [true, false]) {
+  for (const [trained, order] of [
+    [true, '同刻'],
+    [false, '同刻'],
+    [true, '先打卡'],
+    [true, '先停练'],
+    [true, '另一页停练'],
+  ]) {
+    test(`同人并发保存 · ${locks ? 'Web Locks' : '无 Web Locks'} · ${trained ? '已记一组' : '未开练'} · ${order}`, async ({
+      page,
+      context,
+    }) => {
+      if (!locks)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+      await setup(page, '甲');
+      const original = await data(page);
+      await begin(page);
+      await setup(page, '乙', true, '60');
+      if (trained) {
+        await press(page, '开始训练');
+        await press(page, '完成本组');
+        await expect(button(page, '结束休息')).toBeVisible();
+        await page.reload();
+        await expect(button(page, '继续训练')).toBeVisible();
+      }
+      const other = await context.newPage();
+      if (order === '先停练') {
+        // Exercise a suspended tab that has not received the safety notice yet.
+        await other.addInitScript(() =>
+          window.addEventListener('storage', (e) => e.stopImmediatePropagation()),
+        );
+      }
+      await other.goto('/');
+      await active(other, '乙');
+      const [reporter, checker] = order === '另一页停练' ? [other, page] : [page, other];
+      await reporter.getByLabel('问教练').click();
+      await reporter.getByLabel('教练问题').fill('运动时胸闷');
+      const send = reporter.getByLabel('发送问题');
+      const drink = water(checker);
+      const before = await data(page);
+      const head = Object.keys(before).find((k) => k.startsWith('@body:member:') && !k.includes(':part:'));
+      if (order === '同刻' || order === '另一页停练') await simultaneous([send, drink]);
+      else {
+        const first = order === '先停练' ? send : drink;
+        await first.click();
+        await expect.poll(async () => (await data(other))[head]).not.toEqual(before[head]);
+        await (first === send ? drink : send).click();
+      }
+      await expect
+        .poll(
+          async () => {
+            const saved = await data(page);
+            const { data: member, parts } = JSON.parse(saved[head]);
+            const rows = (type) =>
+              Object.entries(parts)
+                .filter(([k]) => k.startsWith(type + ':'))
+                .flatMap(([, keys]) => Object.values(JSON.parse(keys.map((k) => saved[k]).join('') || '{}')));
+            return [
+              member.risk,
+              rows('habits')[0]?.饮水,
+              rows('sessions').map((s) => [s.status, s.sets.length]),
+            ];
+          },
+          { timeout: 3000 },
+        )
+        .toEqual(['urgent', true, trained ? [['stopped', 1]] : []]);
+      const saved = await data(page);
+      expect(saved).toMatchObject(original);
+      for (const k of Object.values(JSON.parse(saved[head]).parts).flat()) expect(saved[k]).toBeTruthy();
+      await expect(checker.getByText('已暂停训练和饮食建议')).toBeVisible();
+      for (const p of [page, other]) await expect(button(p, '重试保存')).toHaveCount(0);
+      await Promise.all([page.reload(), other.reload()]);
+      for (const p of [page, other]) {
+        await active(p, '乙');
+        await expect(p.getByText('已暂停训练和饮食建议')).toBeVisible();
+        await expect(button(p, '开始训练')).toHaveCount(0);
+        await expect(button(p, '继续训练')).toHaveCount(0);
+      }
+    });
+  }
+}
+
+for (const locks of [true, false]) {
+  test(
+    '后开的一页首次打卡后立刻刷新，保留修改并清理暂存' + (locks ? '' : '（无 Web Locks）'),
+    async ({ page, context }) => {
+      if (!locks)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+      await setup(page, '甲');
+      const other = await context.newPage();
+      await other.goto('/');
+      await active(other, '甲');
+      await water(other).click();
+      await other.reload();
+      await expect(water(other)).toBeChecked();
+      expect(await other.evaluate(() => sessionStorage.getItem('@body:handover'))).toBeNull();
+      await page.reload();
+      await expect(water(page)).toBeChecked();
+    },
+  );
+}
+
+for (const locks of [true, false]) {
   for (const [mode, weight, reverse] of [
     ['同刻', ''],
     ['同刻', '60'],

@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBodyStore, defaultProfile, draftFor, personalData } = require('../src/store/body');
 const { createLocalStore, legacyKey, oldKey, headFor } = require('../src/store/local');
+const { recordSet } = require('../src/training/model');
 
 const first = '@body:local:v3';
 const profile = (name) => ({ ...defaultProfile(), name, age: 30, weight: 60 });
@@ -214,6 +215,73 @@ test('跨页换人、删除后旧写者无法改写、新增、删除或重试�
   assert.equal(beforeDelete().unsaved, true);
   assert.deepEqual(map, after);
   assert.equal((await open())().activeId, a);
+});
+
+test('同一成员的停练与排队打卡按两种顺序写入，重开保留组数和全部习惯', async () => {
+  for (const stopFirst of [true, false]) {
+    const { open, map } = device();
+    const a = await open();
+    await add(a, '甲');
+    const original = map.get(first);
+    const id = await add(a, '乙');
+    const { profile: p, training } = a();
+    const date = p.start;
+    a().patch({ training: recordSet(p, training, date, 8, 0) });
+    await a().retry();
+    const b = await open();
+    if (stopFirst) a().stop('urgent');
+    b().patch({ habits: { [date]: { 饮水: true } } });
+    if (!stopFirst) a().stop('urgent');
+    b().patch({ habits: { [date]: { 饮水: true, 睡眠: true } } });
+    await Promise.all([a().retry(), b().retry()]);
+    assert.ok(!a().unsaved && !b().unsaved);
+    const saved = (await open())();
+    assert.equal(saved.activeId, id);
+    assert.equal(saved.blocked, true);
+    assert.equal(saved.risk, 'urgent');
+    assert.equal(saved.training.logs[date].status, 'stopped');
+    assert.equal(saved.training.logs[date].sets.length, 1);
+    assert.deepEqual(saved.habits[date], { 饮水: true, 睡眠: true });
+    assert.equal(map.get(first), original);
+    for (const key of Object.values(JSON.parse(map.get(headFor(id))).parts).flat()) assert.ok(map.has(key));
+  }
+});
+
+test('停练按另一页刚保存的最新训练记录执行，不能跳过新记的组', async () => {
+  const { open } = device();
+  const a = await open();
+  await add(a, '甲');
+  const b = await open();
+  const { profile: p, training } = a();
+  a().patch({ training: recordSet(p, training, p.start, 8, 0) });
+  await a().retry();
+  b().stop('urgent');
+  await b().retry();
+  const saved = (await open())();
+  assert.equal(b().unsaved, false);
+  assert.equal(saved.risk, 'urgent');
+  assert.equal(saved.training.logs[p.start].status, 'stopped');
+  assert.equal(saved.training.logs[p.start].sets.length, 1);
+});
+
+test('冲突的两次改名拒绝覆盖，不能重试到删除后重建的同名成员', async () => {
+  const { open } = device();
+  const a = await open();
+  await add(a, '甲');
+  const b = await open();
+  a().patch({ profile: profile('新版') });
+  b().patch({ profile: profile('旧页') });
+  await Promise.all([a().retry(), b().retry()]);
+  await b().retry();
+  assert.equal(b().unsaved, true);
+  assert.equal((await open())().profile.name, '新版');
+  const stale = await open();
+  assert.equal(await a().erase(), true);
+  await add(a, '新版');
+  stale().stop('urgent');
+  await stale().retry();
+  assert.equal(stale().unsaved, true);
+  assert.equal((await open())().risk, null);
 });
 
 test('旧版先核对，v2 与原有 v3 保持修改草稿、首人名称和原键', async () => {

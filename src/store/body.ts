@@ -1,20 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { firstId, Storage } from './local';
+import { firstId, headFor, Snapshot, Storage } from './local';
 import { createFamilyStore, exclusive, Member } from './family';
+import { stopActive } from './concurrent';
+import { remember, takePending } from './reload';
 import { Profile, Risk } from '../types';
 import { today, addDays } from '../utils/date';
 import { profileRisk, diets, goals } from '../utils/calculations';
 import { emptyFood, demoFood, FoodData } from '../food/model';
 import { emptyMetrics, MetricsData } from '../metrics/model';
-import {
-  emptyTraining,
-  stopTraining,
-  TrainingData,
-  getSession,
-  recordSet,
-  finishTraining,
-} from '../training/model';
+import { emptyTraining, TrainingData, getSession, recordSet, finishTraining } from '../training/model';
 
 export type Habit = '饮水' | '拉伸' | '睡眠';
 export type Draft = {
@@ -162,12 +157,63 @@ export function personalData(s: State): Data {
 export function createBodyStore(storage: Storage) {
   const family = createFamilyStore(storage);
   let queue = Promise.resolve();
+  let baseline: Snapshot | null = null;
+  let inFlight: Snapshot | null = null;
+  let sequence = 0;
   let newId = firstId;
 
   return create<State>((set, get) => {
     // A new draft can be waiting for another tab even though the original
     // member has already loaded. Keep actions queued and prevent rehydration.
     const loaded = () => get().ready || get().adding;
+
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      // Follow only the chain of updates starting at our loaded revision.
+      // A deleted and recreated default profile has the same key but not
+      // the same chain. Never lift a stop because of an external event.
+      let observed: string | undefined;
+      window.addEventListener('storage', ({ key, oldValue, newValue }) => {
+        const target = family.target();
+        const state = get();
+        if (!target || state.activeId !== target.id || key !== headFor(target.id) || !oldValue || !newValue)
+          return;
+        try {
+          const previous = JSON.parse(oldValue);
+          const next = JSON.parse(newValue);
+          if (previous.revision !== target.revision && previous.revision !== observed) return;
+          if (next.member?.id !== target.id || next.member.order !== (previous.member?.order || 1)) return;
+          observed = next.revision;
+          const risk: Risk | undefined = next.data?.risk;
+          if (risk && (!state.risk || (risk === 'urgent' && state.risk !== 'urgent'))) {
+            const training = stopActive(state);
+            if (baseline?.data && !inFlight && !state.unsaved)
+              baseline = { ...baseline, data: { ...baseline.data, risk, training } };
+            set({ risk, training, blocked: true });
+          }
+        } catch {
+          // Do not apply a malformed external event to the open profile.
+        }
+      });
+      window.addEventListener('pagehide', (event) => {
+        if (event.persisted || !inFlight || !baseline || get().unsaved) return;
+        const target = family.target();
+        if (target && target.id === get().activeId) remember(target, baseline, inFlight);
+      });
+    }
+
+    function reflect({ data, draft, paused }: Snapshot) {
+      if (!data) return;
+      const { members, activeId } = get();
+      set({
+        ...data,
+        draft,
+        paused,
+        members: members.map((m) => (m.id === activeId ? { ...m, name: data.profile.name } : m)),
+        blocked: !!data.risk || profileRisk(data.profile),
+        unsaved: false,
+        legacy: false,
+      });
+    }
 
     function persist() {
       const state = get();
@@ -177,15 +223,26 @@ export function createBodyStore(storage: Storage) {
         draft: state.draft,
         paused: state.paused,
       };
+      const ticket = ++sequence;
+      inFlight = snapshot;
       queue = queue
-        // Keep ordinary edits in microtasks for immediate reload. The family
-        // store locks only the first publication of an additional member.
-        .then(() => family.save(snapshot))
-        .then(() => {
-          if (get().unsaved || (get().legacy && snapshot.data))
+        .then(() => family.save(snapshot, baseline))
+        .then((saved) => {
+          // Queued snapshots were made from our local edits. Keep that base
+          // until the last one has been rebased, then reflect the saved data.
+          baseline = ticket === sequence ? saved : snapshot;
+          if (ticket !== sequence) return;
+          inFlight = null;
+          if (saved !== snapshot && saved.data) {
+            reflect(saved);
+          } else if (get().unsaved || (get().legacy && snapshot.data)) {
             set({ unsaved: false, ...(snapshot.data && { legacy: false }) });
+          }
         })
-        .catch(() => set({ unsaved: true }));
+        .catch(() => {
+          if (ticket === sequence) inFlight = null;
+          set({ unsaved: true });
+        });
     }
 
     type Context = Awaited<ReturnType<typeof family.open>>;
@@ -195,6 +252,7 @@ export function createBodyStore(storage: Storage) {
       ready = true,
     ) {
       const data = saved?.data;
+      baseline = saved;
       const draft = saved?.draft ?? (previous ? migrate(JSON.parse(previous)) : null);
       newId = family.pendingId() ?? firstId;
       set({
@@ -310,12 +368,7 @@ export function createBodyStore(storage: Storage) {
         },
         stop(risk) {
           if (!live()) return;
-          const { profile, training, patch } = get();
-          const active = Object.keys(training.logs).filter((d) => training.logs[d].status === 'active');
-          patch({
-            risk,
-            training: active.reduce((t, d) => stopTraining(profile, t, d, undefined, true), training),
-          });
+          get().patch({ risk, training: stopActive(get()) });
         },
         activate(profile) {
           if (!live()) return;
@@ -379,8 +432,10 @@ export function createBodyStore(storage: Storage) {
         try {
           const context = await exclusive(family.open);
           const migrating = context.saved?.version === 2;
-          restore(context, get().sessionKey, !migrating);
-          if (migrating) {
+          const pending = typeof document !== 'undefined' && takePending(family.target(), context.saved);
+          restore(context, get().sessionKey, !migrating && !pending);
+          if (pending) reflect(pending);
+          if (migrating || pending) {
             persist();
             await queue;
             set({ ready: true });

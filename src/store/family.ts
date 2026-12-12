@@ -8,6 +8,7 @@ import {
   Snapshot,
   Storage,
 } from './local';
+import { reconcile } from './concurrent';
 
 export type Member = { id: string; name: string };
 type Header = { id: string; order: number; name: string | null; raw: string };
@@ -51,104 +52,130 @@ function membersOf(rows: Header[]) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-// Web Locks alone cannot flush another renderer's localStorage cache.
-// Keep an IndexedDB connection open while ordinary edits are allowed. An
-// upgrade must revoke those connections and drain their pending transactions
-// before it can check the nonce and authorize a deletion or order change.
-// The database still contains only one random token, never a snapshot.
+// A browser may cache localStorage separately in each renderer. Only one
+// connection may publish. A database upgrade revokes the previous writer
+// and drains its transactions before the next tab can take over. Opening
+// another read-only tab does not interrupt immediate saves in the first.
 function browserWriter() {
   const name = 'body-publication-lock';
   const nonce = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
-  let version: string | undefined;
   let connection: IDBDatabase | undefined;
+  let owner = false;
+  // The epoch changes on member transitions, even delete + recreate with
+  // the same ID. Within it, a new revision identifies each ordinary edit.
+  let seen: string | undefined;
+  let token = '';
 
-  function connect(upgrade?: number) {
+  function close() {
+    connection?.close();
+    connection = undefined;
+    owner = false;
+  }
+
+  window.addEventListener('pagehide', () => {
+    // A crashed writer may leave the flag set. An upgrade can always
+    // reclaim it. No profile or draft is copied to the coordination store.
+    if (connection && owner) {
+      const tx = connection.transaction('mutex', 'readwrite');
+      tx.objectStore('mutex').delete(1);
+      tx.commit?.();
+    }
+    close();
+  });
+
+  function connect(upgrade?: number, transition = false) {
     return new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(name, upgrade);
       let blocked = false;
+      let reserved: string | undefined;
       request.onblocked = () => {
         blocked = true;
         reject(Error('Cannot obtain exclusive family access'));
       };
-      let reserved: string | undefined;
       request.onerror = () => reject(request.error);
       request.onupgradeneeded = (event) => {
         const tx = request.transaction!;
         if (blocked) return tx.abort();
-        const db = request.result;
-        if (!event.oldVersion) db.createObjectStore('mutex');
+        if (!event.oldVersion) request.result.createObjectStore('mutex');
         if (!upgrade) return;
         const store = tx.objectStore('mutex');
         const read = store.get(0);
         read.onsuccess = () => {
-          if ((read.result ?? '') !== version) tx.abort();
-          else {
-            reserved = nonce();
-            store.put(reserved, 0);
-          }
+          const latest = read.result ?? '';
+          if (transition && latest !== seen) return tx.abort();
+          reserved = transition ? nonce() : latest;
+          if (transition) store.put(reserved, 0);
+          store.put(true, 1);
         };
       };
       request.onsuccess = () => {
         const db = request.result;
         let released = false;
-        function release() {
+        db.onversionchange = db.onclose = () => {
           released = true;
           db.close();
-          if (connection === db) connection = undefined;
-        }
-        db.onversionchange = db.onclose = release;
-        function accept(value: string) {
+          if (connection === db) close();
+        };
+        function accept(value: string, owns: boolean) {
           if (released || blocked) return conflict();
-          version = value;
+          if (seen === undefined || transition) seen = value;
+          token = value;
+          owner = owns;
           connection = db;
           resolve(db);
         }
         function conflict() {
-          release();
+          db.close();
           reject(Error('Body family changed in another session'));
         }
-        if (upgrade) {
-          // Two requests can target the same version. Only the one whose
-          // upgrade actually ran has permission to publish.
-          if (reserved) accept(reserved);
-          else conflict();
-          return;
-        }
-        const read = db.transaction('mutex').objectStore('mutex').get(0);
-        read.onerror = conflict;
-        read.onsuccess = () => {
-          const current = read.result ?? '';
-          if (version === undefined || current === version) accept(current);
-          else conflict();
+        if (upgrade && reserved !== undefined) return accept(reserved, true);
+        // Another request won an upgrade to the same version.
+        if (transition) return conflict();
+        const tx = db.transaction('mutex', 'readwrite');
+        const store = tx.objectStore('mutex');
+        const read = store.get(0);
+        const taken = store.get(1);
+        taken.onsuccess = () => {
+          if (!taken.result) store.put(true, 1);
         };
+        tx.onabort = conflict;
+        tx.oncomplete = () => accept(read.result ?? '', !taken.result);
       };
     });
   }
 
-  function active() {
-    if (version === undefined) throw Error('Cannot verify family version');
-    return connection ?? connect();
+  async function acquire(transition: boolean) {
+    if (seen === undefined) throw Error('Cannot verify family version');
+    let db = connection ?? (await connect());
+    // Two non-owners can request the same upgrade. Only the actual
+    // upgrader owns it. The loser can ask for the next turn for an edit,
+    // never for a stale switch or deletion.
+    for (let attempt = 0; attempt < (transition ? 1 : 3) && (transition || !owner); attempt++) {
+      close();
+      db = await connect(db.version + 1, transition);
+    }
+    if (!owner || db !== connection || token.split(':')[0] !== seen.split(':')[0])
+      throw Error('Family changed in another session');
+    return db;
   }
 
   return {
-    open: () => connect(),
-    async reserve() {
-      const db = await active();
-      db.close();
-      connection = undefined;
-      await connect(db.version + 1);
-    },
+    open: async () => connection ?? connect(),
+    epoch: () => seen?.split(':')[0],
+    reserve: () => acquire(true),
     async edit() {
-      const db = await active();
-      const tx = db.transaction('mutex', 'readwrite');
-      const next = nonce();
+      await acquire(false);
+      return token.split(':')[1];
+    },
+    published(revision: string) {
+      // AsyncStorage on web settles in microtasks. Queue the token as
+      // soon as the manifest is published, even if later cleanup fails.
+      if (!connection || !owner) throw Error('Writer released');
+      const tx = connection.transaction('mutex', 'readwrite');
+      const next = token.split(':')[0] + ':' + revision;
       tx.objectStore('mutex').put(next, 0);
       tx.commit?.();
-      // Keep this edit and subsequent keystrokes in microtasks. Closing the
-      // connection drains all these writes before an upgrade can proceed.
-      // If the token fails to commit, the upgrade sees a mismatch and fails
-      // closed. The actual localStorage write still reports its own errors.
-      version = next;
+      token = seen = next;
     },
   };
 }
@@ -156,6 +183,8 @@ function browserWriter() {
 // Serialize member transitions across supported tabs. Normal writes use the
 // per-session queue and recheck every manifest just before publication.
 let localLock = Promise.resolve();
+let localEdits = Promise.resolve();
+const generations = new WeakMap<Storage, object>();
 export function exclusive<T>(task: () => Promise<T>): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
     return navigator.locks.request('body-local', task);
@@ -175,12 +204,16 @@ export function createFamilyStore(storage: Storage) {
   let legacy: string | null = null;
 
   const writer = typeof document !== 'undefined' ? browserWriter() : null;
+  let generation = generations.get(storage);
 
   async function reserveChange() {
     await check();
     if (writer) {
       await writer.reserve();
       await check();
+    } else {
+      generation = {};
+      generations.set(storage, generation);
     }
   }
 
@@ -203,12 +236,13 @@ export function createFamilyStore(storage: Storage) {
       order,
       check,
       published(raw) {
-        const { data } = JSON.parse(raw);
+        const { data, revision } = JSON.parse(raw);
         rows = [
           { id, order, raw, name: data ? data.profile.name : null },
           ...rows.filter((r) => r.id !== id),
         ];
         old = legacy = null;
+        writer?.published(revision);
       },
     });
   }
@@ -223,6 +257,7 @@ export function createFamilyStore(storage: Storage) {
     // If the coordinator store is unavailable we can still open the current
     // profile, but cannot safely publish any changes.
     await writer?.open().catch(() => {});
+    generation = generations.get(storage);
     rows = await index(storage);
     if (
       rows.some((r, i) => i > 0 && (r.name === null || rows[i - 1].order === r.order)) ||
@@ -253,16 +288,54 @@ export function createFamilyStore(storage: Storage) {
     return id;
   }
 
-  async function save(snapshot: Snapshot) {
+  async function save(snapshot: Snapshot, base: Snapshot | null) {
     if (pending && rows[0]?.id !== pending) {
       return exclusive(async () => {
         await reserveChange();
-        await write(snapshot);
+        return write(snapshot);
       });
     }
-    await check();
-    await writer?.edit();
-    return write(snapshot);
+    async function publish(revision?: string) {
+      const actual = await index(storage);
+      const active = actual[0];
+      if (
+        (revision && active && revision !== current.snapshot()?.revision) ||
+        (!writer && active && active.raw !== rows[0]?.raw)
+      ) {
+        if (!writer && generation !== generations.get(storage)) throw Error('Member changed');
+        if (
+          !active ||
+          !rows[0] ||
+          active.id !== rows[0].id ||
+          (active.order || 1) !== (rows[0].order || 1) ||
+          actual.length !== rows.length ||
+          actual.slice(1).some((r, i) => r.raw !== rows[i + 1].raw) ||
+          (revision && JSON.parse(active.raw).revision !== revision)
+        )
+          throw Error('Cannot verify concurrent change');
+        const latest = slot(active.id, active.order || 1);
+        const saved = await latest.read();
+        if (saved?.version !== 3 || saved.revision !== JSON.parse(active.raw).revision)
+          throw Error('Concurrent change while reading');
+        current = latest;
+        rows = actual;
+      }
+      await check();
+      const latest = current.snapshot();
+      if (
+        latest &&
+        (base?.data !== latest.data || base?.draft !== latest.draft || base?.paused !== latest.paused)
+      )
+        return write(reconcile(base, snapshot, latest));
+      return write(snapshot);
+    }
+    if (writer) return publish(await writer.edit());
+    const edit = localEdits.then(() => publish());
+    localEdits = edit.then(
+      () => {},
+      () => {},
+    );
+    return edit;
   }
 
   async function write(snapshot: Snapshot) {
@@ -272,6 +345,7 @@ export function createFamilyStore(storage: Storage) {
       if (rows[0].id === firstId && (await storage.getItem(legacyKey)) !== null)
         await storage.multiRemove([legacyKey]);
     }
+    return snapshot;
   }
 
   async function select(id: string) {
@@ -311,5 +385,12 @@ export function createFamilyStore(storage: Storage) {
     return { saved, members: membersOf(rows), adding: false, activeId: other?.id ?? null, previous: null };
   }
 
-  return { open, begin, save, select, remove, pendingId: () => pending };
+  function target() {
+    const epoch = writer?.epoch();
+    const snapshot = current.snapshot();
+    if (epoch === undefined || !snapshot?.data || !rows[0] || pending) return;
+    return { id: rows[0].id, revision: snapshot.revision, epoch };
+  }
+
+  return { open, begin, save, select, remove, target, pendingId: () => pending };
 }

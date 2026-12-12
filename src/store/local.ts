@@ -140,7 +140,7 @@ function validProfile(p: Data['profile']) {
 // Check the complete, decoded member before cleanup, changing the default
 // selection or deleting the member we're leaving. Other headers remain
 // listable even if their contents cannot safely be used by the screens.
-function validateMember({ data: d, draft }: Snapshot) {
+export function validateMember({ data: d, draft }: Snapshot) {
   if (
     draft &&
     (!validProfile(draft.profile) ||
@@ -338,5 +338,5 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     pendingRemoval = [];
   }
 
-  return { read, save, erase };
+  return { read, save, erase, snapshot: () => current };
 }
