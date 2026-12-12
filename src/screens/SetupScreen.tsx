@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { Text, View, TextInput, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import {
+  Text,
+  View,
+  TextInput,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 import { ArrowLeft, Check, ShieldCheck } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../ui';
@@ -10,7 +19,7 @@ import { areas } from '../metrics/model';
 import { warnings } from '../utils/safety';
 import { Brand } from '../components/Brand';
 
-const titles = ['你的身体数据', '你希望怎样改变？', '你通常怎样训练？', '哪些动作需要避开？', '平时怎么吃？'];
+const titles = ['你的身体数据', '你希望怎样改变？', '你通常怎样训练？', '哪些部位需要保护？', '平时怎么吃？'];
 const labels = { age: '年龄', height: '身高', weight: '体重' };
 const range = { age: [1, 110, '岁'], height: [100, 250, 'cm'], weight: [25, 350, 'kg'] } as const;
 type Field = keyof typeof range;
@@ -37,7 +46,12 @@ function Choices<T extends string | number>({
             onPress={() => onPick(x)}
           >
             <Text
-              style={{ color: selected ? C.blue : C.ink, fontWeight: selected ? '700' : '500', fontSize: 16 }}
+              style={{
+                flexShrink: 1,
+                color: selected ? C.blue : C.ink,
+                fontWeight: selected ? '700' : '500',
+                fontSize: 16,
+              }}
             >
               {labels?.[x] ?? x}
             </Text>
@@ -60,6 +74,8 @@ export default function SetupScreen({
   const { draft, demo, profile, patch, activate, legacy, unsaved, risk, metrics } = useBody();
   const [consent, setConsent] = useState(!demo || (!!draft && !legacy));
   const [error, setError] = useState('');
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width < 360 || fontScale > 1.2;
   const [allergy, setAllergy] = useState(draft?.profile.allergies.join('、') ?? profile.allergies.join('、'));
   const pane = React.useRef<ScrollView>(null);
   const d = draft ?? draftFor(demo ? defaultProfile() : profile),
@@ -137,7 +153,7 @@ export default function SetupScreen({
           contentContainerStyle={{ padding: 18, alignItems: 'center' }}
         >
           <View style={{ width: '100%', maxWidth: 610, gap: 20 }}>
-            <View style={between}>
+            <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
               <Tap onPress={close} style={{ ...row, minHeight: 44, gap: 5 }}>
                 <ArrowLeft size={20} color={C.ink} />
                 <Text style={{ fontSize: 16, color: C.ink }}>返回</Text>
@@ -145,22 +161,21 @@ export default function SetupScreen({
               <Brand size={29} />
             </View>
             {!consent ? (
-              <Card style={{ padding: 26, gap: 20 }}>
-                <ShieldCheck color={C.blue} size={42} />
-                <Title style={{ fontSize: 25 }}>{legacy ? '继续使用原来的档案' : '建立我的档案'}</Title>
-                <Hint>
-                  {legacy
-                    ? '找到旧版 Body 档案。确认后可以检查并补全原有信息。'
-                    : '示例中的训练和饮食记录不会带入你的档案。'}
-                </Hint>
-                <Title>哪些信息会保存？</Title>
-                <Hint>
-                  Body
-                  用身体数据、健康限制和饮食偏好来安排训练和估算营养目标。档案草稿和记录保存在这台设备上，不会上传。你可以在「我的」中导出或删除。
-                </Hint>
-                <Hint>本机存储未单独加密。请勿在共用设备上填写敏感信息。</Hint>
+              <Card>
+                <View style={[row, { gap: 10 }]}>
+                  <ShieldCheck color={C.blue} size={28} />
+                  <Title style={{ fontSize: 23, flex: 1 }}>{legacy ? '核对旧版档案' : '建立我的档案'}</Title>
+                </View>
+                <Text style={s.copy}>
+                  身体数据、健康限制和饮食偏好用于安排训练和估算营养目标。
+                  {legacy ? '可先核对旧版资料。' : '示例记录不会带入。'}
+                </Text>
+                <View style={{ gap: 8, backgroundColor: C.bg, padding: 14, borderRadius: 14 }}>
+                  <Text style={s.copy}>档案、草稿和记录仅存本机，不上传。可在「我的」导出或删除。</Text>
+                  <Hint>数据未单独加密，请勿在共用设备上填写敏感信息。</Hint>
+                </View>
                 <Hint style={{ color: C.ink }}>
-                  仅供健康成年人管理日常生活，非医疗建议。如有不适，请停止运动并咨询专业人员。
+                  仅供健康成年人参考，非医疗建议。如有不适，请停止运动并咨询专业人员。
                 </Hint>
                 <Button
                   label="同意并继续"
@@ -172,9 +187,9 @@ export default function SetupScreen({
                 <Link label="先看示例" onPress={close} />
               </Card>
             ) : (
-              <Card style={{ padding: 24, gap: 18 }}>
-                <View style={between}>
-                  <Hint>个人档案　{step + 1} / 5</Hint>
+              <Card>
+                <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
+                  <Text style={s.label}>{step + 1} / 5</Text>
                   <Link label="跳过这一步" onPress={() => next(true)} />
                 </View>
                 <View style={{ ...row, gap: 6 }}>
@@ -193,52 +208,55 @@ export default function SetupScreen({
                 <Title style={{ fontSize: 25, marginVertical: 4 }}>{titles[step]}</Title>
                 {step === 0 && (
                   <>
-                    <Text style={s.label}>称呼（选填）</Text>
-                    <TextInput
-                      style={fieldStyle}
-                      value={p.name}
-                      maxLength={16}
-                      accessibilityLabel="称呼"
-                      placeholder="怎么称呼你？"
-                      placeholderTextColor={C.muted}
-                      onChangeText={(name) => edit({ name })}
-                    />
-                    <Text style={s.label}>生理性别</Text>
-                    <Choices
-                      values={['male', 'female'] as const}
-                      labels={{ male: '男', female: '女' }}
-                      value={p.gender}
-                      onPick={(gender) => edit({ gender })}
-                    />
+                    <View style={[row, { gap: 10 }]}>
+                      <Text style={s.label}>称呼</Text>
+                      <TextInput
+                        style={[fieldStyle, { flex: 1 }]}
+                        value={p.name}
+                        maxLength={16}
+                        accessibilityLabel="称呼"
+                        placeholder="选填"
+                        placeholderTextColor={C.muted}
+                        onChangeText={(name) => edit({ name })}
+                      />
+                    </View>
+                    <View style={[row, { gap: 10, flexWrap: 'wrap' }]}>
+                      <Text style={s.label}>生理性别</Text>
+                      <Choices
+                        values={['male', 'female'] as const}
+                        labels={{ male: '男', female: '女' }}
+                        value={p.gender}
+                        onPick={(gender) => edit({ gender })}
+                      />
+                    </View>
                     {(Object.keys(labels) as Field[]).map((field) => (
                       <View key={field} style={{ ...row, gap: 10 }}>
                         <Text style={s.label}>{labels[field]}</Text>
                         <TextInput
                           style={[fieldStyle, { flex: 1 }]}
                           value={numbers[field]}
-                          placeholder="暂不填写"
+                          placeholder="—"
                           placeholderTextColor={C.muted}
                           maxLength={6}
                           accessibilityLabel={labels[field]}
                           keyboardType={field === 'age' ? 'number-pad' : 'decimal-pad'}
                           onChangeText={(v) => update({ numbers: { ...numbers, [field]: v.trim() } })}
                         />
-                        <Hint style={{ width: 27 }}>{range[field][2]}</Hint>
+                        <Hint style={{ minWidth: 26 }}>{range[field][2]}</Hint>
                       </View>
                     ))}
-                    <Hint>缺少性别、年龄、身高或体重时，可以记餐，但不会估算热量目标。</Hint>
+                    {(!p.gender || !numbers.age || !numbers.height || !numbers.weight) && (
+                      <Hint>缺少性别、年龄、身高或体重时，仍可记餐，但不估算热量目标。</Hint>
+                    )}
                   </>
                 )}
                 {step === 1 && (
-                  <>
-                    <Choices
-                      values={Object.keys(goals) as Profile['goal'][]}
-                      labels={goals}
-                      value={p.goal}
-                      onPick={(goal) => edit({ goal })}
-                    />
-                    <Hint>目标会影响训练内容和每日热量。之后可以在「我的」里修改。</Hint>
-                  </>
+                  <Choices
+                    values={Object.keys(goals) as Profile['goal'][]}
+                    labels={goals}
+                    value={p.goal}
+                    onPick={(goal) => edit({ goal })}
+                  />
                 )}
                 {step === 2 && (
                   <>
@@ -254,9 +272,9 @@ export default function SetupScreen({
                       value={p.equipment}
                       onPick={(equipment) => edit({ equipment })}
                     />
-                    <Text style={s.label}>每周几天？</Text>
+                    <Text style={s.label}>每周天数</Text>
                     <Choices values={[1, 2, 3, 4, 5, 6]} value={p.days} onPick={(days) => edit({ days })} />
-                    <Text style={s.label}>每次多少分钟？</Text>
+                    <Text style={s.label}>每次时长（分钟）</Text>
                     <Choices
                       values={[15, 25, 35, 45, 60]}
                       value={p.minutes}
@@ -266,7 +284,7 @@ export default function SetupScreen({
                 )}
                 {step === 3 && (
                   <>
-                    <Hint>勾选受限部位，计划会避开相关动作。没有就留空。</Hint>
+                    <Hint>训练会避开所选部位。没有限制可留空。</Hint>
                     <Choices
                       values={areas}
                       value={p.restrictions}
@@ -292,7 +310,9 @@ export default function SetupScreen({
                     {p.special || (p.age > 0 && p.age < 18) ? (
                       <Hint style={{ color: C.red }}>{warnings.special}</Hint>
                     ) : (
-                      <Hint>如有胸痛、气促、晕厥等情况，请立即停止运动并联系当地急救服务。</Hint>
+                      <Hint style={{ color: C.red }}>
+                        如有胸痛、气促、晕厥，请立即停止运动并联系当地急救服务。
+                      </Hint>
                     )}
                   </>
                 )}
@@ -310,29 +330,26 @@ export default function SetupScreen({
                       accessibilityLabel="过敏和忌口"
                       value={allergy}
                       maxLength={120}
-                      placeholder="如花生、牛奶、虾"
+                      placeholder="如花生、牛奶"
                       placeholderTextColor={C.muted}
                       onChangeText={(x) => {
                         setAllergy(x);
                         edit({ allergies: x.split(/[、,，；;\s]+/).filter(Boolean) });
                       }}
                     />
-                    <Hint>用顿号分开。食物库不能识别所有成分，进食前请核对配料表。</Hint>
-                    <Hint>
-                      {goals[p.goal]}　{p.equipment}　每周 {p.days} 天，每次 {p.minutes} 分钟
-                    </Hint>
+                    <Hint>用顿号分隔。食物库可能漏掉过敏原，请核对配料表。</Hint>
                   </>
                 )}
                 {!!error && (
-                  <Text accessibilityRole="alert" style={{ color: C.red }}>
+                  <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
                     {error}
                   </Text>
                 )}
                 {unsaved && <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>}
-                <View style={{ ...row, gap: 12, marginTop: 12 }}>
+                <View style={[!stacked && row, { gap: 12, marginTop: 4 }]}>
                   {step > 0 && <Button variant="soft" label="上一步" onPress={() => move(step - 1)} />}
                   <Button
-                    style={{ flex: 1 }}
+                    style={!stacked && { flex: 1 }}
                     label={step === 4 ? (demo ? '生成我的计划' : '保存档案') : '下一步'}
                     onPress={() => next()}
                   />
@@ -347,11 +364,15 @@ export default function SetupScreen({
 }
 const s = StyleSheet.create({
   label: { fontSize: 16, fontWeight: '600', color: C.ink },
+  copy: { fontSize: 16, lineHeight: 24, color: C.ink },
   chip: {
     ...row,
     gap: 5,
     borderRadius: 12,
-    paddingHorizontal: 15,
+    maxWidth: '100%',
+    minWidth: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
     paddingVertical: 10,
     minHeight: 46,
     borderWidth: 1,

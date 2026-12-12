@@ -33,8 +33,8 @@ export function DeleteData({ done }: { done: () => void }) {
   }
   return confirm ? (
     <View style={{ gap: 12 }}>
-      <Title style={{ color: C.red }}>删除这台设备上的全部 Body 数据？</Title>
-      <Hint>档案、草稿、训练、饮食和身体记录会一并删除，无法恢复。你导出的文件不受影响。</Hint>
+      <Title style={{ color: C.red }}>永久删除本机的 Body 数据？</Title>
+      <Hint>档案、草稿、训练、饮食和身体记录都将删除，无法恢复。已导出的文件不受影响。</Hint>
       {error && <Hint style={{ color: C.red }}>删除失败，请重试。</Hint>}
       <Button variant="danger" disabled={busy} label="确认永久删除" onPress={remove} />
       <Button variant="soft" disabled={busy} label="取消" onPress={() => set(false)} />
@@ -42,7 +42,7 @@ export function DeleteData({ done }: { done: () => void }) {
   ) : (
     <Tap style={[row, { gap: 10, minHeight: 44 }]} onPress={() => set(true)}>
       <Trash2 color={C.red} size={20} />
-      <Text style={{ color: C.red, fontSize: 16 }}>删除本机数据</Text>
+      <Text style={{ color: C.red, fontSize: 16, flexShrink: 1 }}>删除本机数据</Text>
     </Tap>
   );
 }
@@ -50,64 +50,89 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
   const { profile: p, demo, draft, blocked, hidden, paused, patch } = useBody();
   const [details, expand] = useState(false);
   const [error, fail] = useState(false);
+  const progress = completeness(p);
+  const editLabel = draft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案';
   const targets = targetsFor(p, false);
   const rest = targetsFor(p, true);
   return (
     <View style={{ gap: 17 }}>
       {!paused && (
         <Card>
-          <Tap style={[row, { gap: 15 }]} onPress={setup}>
-            <UserRound size={26} color={C.blue} />
-            <View style={{ flex: 1, gap: 3 }}>
-              <Title>{demo ? '示例档案' : p.name || '个人档案'}</Title>
-              <Hint>
-                {demo ? '试用记录仅在本次打开期间保留' : '已填写 ' + completeness(p) + '%　编辑目标和偏好'}
-              </Hint>
+          <Tap
+            style={[between, { flexWrap: 'wrap', gap: 10, minHeight: 44 }]}
+            onPress={setup}
+            accessibilityLabel={editLabel}
+          >
+            <View style={[row, { gap: 10, maxWidth: '100%' }]}>
+              <UserRound size={24} color={C.blue} />
+              <Title style={{ flexShrink: 1 }}>{demo ? '示例档案' : p.name || '个人档案'}</Title>
             </View>
-            <ChevronRight color={C.muted} size={22} />
+            <View style={[row, { gap: 3, maxWidth: '100%' }]}>
+              <Text style={{ color: C.blue, fontSize: 16, fontWeight: '600', flexShrink: 1 }}>
+                {editLabel}
+              </Text>
+              <ChevronRight color={C.blue} size={18} />
+            </View>
           </Tap>
-          <Hint>
-            {goals[p.goal]}　每周 {p.days} 天，每次 {p.minutes} 分钟{'\n'}
-            {p.experience}　{p.equipment}　{diets[p.diet]}饮食
-          </Hint>
-          {!demo && (
-            <Hint>
-              受限部位　{p.restrictions.join('、') || '未标记'}
-              {p.allergies.length ? '\n过敏和忌口　' + p.allergies.join('、') : ''}
-            </Hint>
-          )}
-          <Button label={draft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案'} onPress={setup} />
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontSize: 16, lineHeight: 24, color: C.ink }}>
+              {goals[p.goal]}　每周 {p.days} 天，每次 {p.minutes} 分钟
+            </Text>
+            {demo ? (
+              <Hint>示例记录仅本次有效。</Hint>
+            ) : (
+              <>
+                <Hint>
+                  {p.experience}　{p.equipment}　{diets[p.diet]}饮食
+                </Hint>
+                {progress < 100 && <Hint>档案已填写 {progress}%</Hint>}
+                {!!p.restrictions.length && (
+                  <Hint style={{ color: C.ink }}>受限部位　{p.restrictions.join('、')}</Hint>
+                )}
+                {!!p.allergies.length && (
+                  <Hint style={{ color: C.ink }}>过敏和忌口　{p.allergies.join('、')}</Hint>
+                )}
+              </>
+            )}
+          </View>
         </Card>
       )}
       {!blocked && !paused && (
-        <Card>
-          <View style={between}>
-            <Title>目标怎么算？</Title>
-            <Link label={details ? '收起' : '展开依据'} onPress={() => expand(!details)} />
-          </View>
-          {p.weight > 0 && p.height > 0 && <Hint>身体质量指数 BMI　{calculateBMI(p.height, p.weight)}</Hint>}
-          {targets && rest ? (
-            <Hint>
-              训练日 {targets.kcal} 千卡　休息日 {rest.kcal} 千卡
-            </Hint>
-          ) : (
-            <Hint>
-              缺少身体数据、跳过健康限制或数据不适合通用估算时，只记录摄入量。需要个体化目标请咨询营养师。
-            </Hint>
-          )}
+        <Card style={{ gap: 8 }}>
+          <Tap
+            style={[between, { gap: 10, minHeight: 44 }]}
+            onPress={() => expand(!details)}
+            accessibilityState={{ expanded: details }}
+          >
+            <Title style={{ flex: 1 }}>目标怎么算？</Title>
+            <ChevronRight
+              size={20}
+              color={C.muted}
+              style={{ transform: [{ rotate: details ? '90deg' : '0deg' }] }}
+            />
+          </Tap>
           {details && (
             <>
+              {p.weight > 0 && p.height > 0 && (
+                <Hint>身体质量指数 BMI　{calculateBMI(p.height, p.weight)}</Hint>
+              )}
+              {targets && rest ? (
+                <Text style={{ color: C.ink, fontSize: 16, lineHeight: 24 }}>
+                  训练日 {targets.kcal} 千卡　休息日 {rest.kcal} 千卡
+                </Text>
+              ) : (
+                <Hint>资料不全、跳过健康限制或不适合通用估算时，只记录摄入量。个性化目标请咨询营养师。</Hint>
+              )}
+              <Hint>BMI 为体重（公斤）除以身高（米）的平方。静息能量按 Mifflin-St Jeor 成人公式估算。</Hint>
               <Hint>
-                BMI 是体重（公斤）除以身高（米）的平方。静息能量按 Mifflin-St Jeor
-                成人公式估算，日常活动系数暂取 {activity(p)}，再按目标调整 {offset(p)} 千卡。
+                预设活动系数 {activity(p)}，按目标调整 {offset(p)} 千卡，三餐比例 3∶4∶3。实际需求因人而异。
               </Hint>
               <Hint>
-                蛋白质按{p.diet === 'high-protein' ? '25%' : '20%'}、脂肪按
-                {p.diet === 'low-carb' ? '34%' : '30%'}分配，其余为碳水。训练日另加 25
-                克碳水。活动系数、目标调整和三餐比例（3∶4∶3）是应用预设，实际需求因人而异。
+                蛋白质占{p.diet === 'high-protein' ? '25%' : '20%'}，脂肪占
+                {p.diet === 'low-carb' ? '34%' : '30%'}，其余为碳水。训练日另加 25 克碳水。
               </Hint>
               <Link
-                label="查看静息能量公式原文"
+                label="公式原文"
                 arrow
                 onPress={() => Linking.openURL('https://pubmed.ncbi.nlm.nih.gov/2305711/')}
               />
@@ -118,15 +143,14 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
       <Card>
         <View style={[row, { gap: 10 }]}>
           <ShieldCheck size={22} color={C.blue} />
-          <Title>隐私与数据</Title>
+          <Title style={{ flex: 1 }}>隐私与数据</Title>
         </View>
         <Hint>
-          档案和记录只保存在本机，未单独加密。Body 不提供云端备份，清除应用或浏览器数据会丢失记录。Body
-          不读取相机、系统健康数据或通知。
+          数据仅存本机，未单独加密，无云备份。清除应用或浏览器数据会丢失记录。不读取相机、系统健康数据或通知。
         </Hint>
         {!demo && (
-          <View style={between}>
-            <Text style={{ fontSize: 16, color: C.ink }}>使用本机健康档案</Text>
+          <View style={[between, { gap: 10 }]}>
+            <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>使用本机健康档案</Text>
             <Switch
               accessibilityLabel="使用本机健康档案"
               trackColor={{ true: C.blue }}
@@ -135,10 +159,9 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
             />
           </View>
         )}
-        {paused && <Hint>已暂停计划、记录和教练。原有数据会保留，随时可以重新开启。</Hint>}
+        {paused && <Hint>计划、记录和教练已暂停。原数据保留，可随时开启。</Hint>}
         {(!demo || draft) && (
           <>
-            <Hint>导出的 JSON 包含个人信息，请妥善保管。</Hint>
             <Tap
               style={[row, { gap: 10, minHeight: 44 }]}
               onPress={async () => {
@@ -151,7 +174,10 @@ export default function ProfileScreen({ setup, done }: { setup: () => void; done
               }}
             >
               <Download color={C.blue} size={20} />
-              <Text style={{ color: C.blue, fontSize: 16 }}>导出我的数据</Text>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={{ color: C.blue, fontSize: 16 }}>导出我的数据</Text>
+                <Hint>JSON 含个人信息，请妥善保管。</Hint>
+              </View>
             </Tap>
             {error && <Hint style={{ color: C.red }}>无法导出，请检查设备的存储和分享功能。</Hint>}
             <DeleteData done={done} />
