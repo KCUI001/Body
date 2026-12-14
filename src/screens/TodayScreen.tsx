@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import {
   ArrowRight,
@@ -21,9 +22,10 @@ import { Bowl } from '../components/Bowl';
 import { useBody, Habit } from '../store/body';
 import { addDays, localDate, today, weekOf, dateLabel } from '../utils/date';
 import { completeness, missing, targetsFor } from '../utils/calculations';
-import { Card, Title, C, Tap, Hint, Link, figures, row, between } from '../ui';
+import { Card, Title, C, Tap, Hint, Link, FigureStyle, row, between } from '../ui';
 
 type Props = {
+  currentDay: string;
   date: string;
   setDate: (d: string) => void;
   train: (session: boolean) => void;
@@ -44,11 +46,34 @@ function useLayout() {
     enlarged: fontScale > 1.15,
   };
 }
-function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
-  const { training, profile } = useBody();
+type Day = Pick<Props, 'date' | 'currentDay'>;
+type Session = ReturnType<typeof getSession>;
+
+function useWeek(date: string) {
+  const profile = useBody((s) => s.profile);
+  const training = useBody((s) => s.training);
+  const weekStart = addDays(date, -((localDate(date).getDay() + 6) % 7));
+  return useMemo(() => {
+    const days = weekOf(weekStart).map((date) => {
+      const session = getSession(profile, training, date);
+      return { date, session, rest: session.rest, completed: session.completed };
+    });
+    return {
+      days,
+      count: days.filter(({ date }) => training.logs[date]?.status === 'finished').length,
+      planned: days.filter(({ rest }) => !rest).length,
+    };
+  }, [weekStart, profile, training]);
+}
+
+const Training = React.memo(function Training({
+  date,
+  currentDay,
+  train,
+  session: t,
+}: Day & Pick<Props, 'train'> & { session: Session }) {
   const { small, tiny, enlarged } = useLayout();
-  const t = getSession(profile, training, date);
-  const now = date === today();
+  const now = date === currentDay;
   const ended = t.completed || t.stopped;
   const label = t.rest
     ? '查看周计划'
@@ -110,7 +135,7 @@ function Training({ date, train }: Pick<Props, 'date' | 'train'>) {
       </Tap>
     </View>
   );
-}
+});
 
 function Progress({ fraction, color }: { fraction: number; color: string }) {
   return (
@@ -127,13 +152,22 @@ function Progress({ fraction, color }: { fraction: number; color: string }) {
   );
 }
 
-function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) {
-  const { food, profile, training, demo } = useBody();
+const Nutrition = React.memo(function Nutrition({
+  date,
+  currentDay,
+  eat,
+  setup,
+  rest,
+}: Day & Pick<Props, 'eat' | 'setup'> & { rest: boolean }) {
+  const figures = React.useContext(FigureStyle);
+  const food = useBody((s) => s.food);
+  const profile = useBody((s) => s.profile);
+  const demo = useBody((s) => s.demo);
   const { small, tiny, enlarged } = useLayout();
   const missingFields = demo ? [] : missing(profile);
-  const future = date > today();
+  const future = date > currentDay;
   const eaten = totals(food, date);
-  const target = targetsFor(profile, getSession(profile, training, date).rest);
+  const target = targetsFor(profile, rest);
   const remaining = target ? target.kcal - eaten.kcal : null;
   const stackMeals = enlarged || eaten.kcal >= 10000;
   const compactMeal = small && !stackMeals;
@@ -148,13 +182,13 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
     >
       <View style={{ gap: 6 }}>
         <View style={[between, s.wrap]}>
-          <Title>{date === today() ? '今日营养' : '营养记录'}</Title>
+          <Title>{date === currentDay ? '今日营养' : '营养记录'}</Title>
           <Link label="饮食详情" arrow onPress={() => eat()} />
         </View>
         {remaining !== null ? (
           <Text style={s.detail}>
             {remaining < 0 ? '超出' : '还可摄入'}{' '}
-            <Text style={[figures, { fontSize: tiny ? 26 : 30, color: C.blue }]}>
+            <Text style={[figures, { fontSize: tiny ? 26 : 30, lineHeight: tiny ? 36 : 41, color: C.blue }]}>
               {Math.abs(remaining).toLocaleString('en-US')}
             </Text>{' '}
             千卡
@@ -165,11 +199,11 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
         {target && <Progress fraction={eaten.kcal / target.kcal} color={C.blue} />}
         <View style={[between, s.wrap]}>
           <Text style={s.unit}>
-            已摄入 <Text style={s.num}>{eaten.kcal.toLocaleString('en-US')}</Text> 千卡
+            已摄入 <Text style={[figures, s.num]}>{eaten.kcal.toLocaleString('en-US')}</Text> 千卡
           </Text>
           {target && (
             <Text style={s.unit}>
-              目标 <Text style={s.num}>{target.kcal.toLocaleString('en-US')}</Text> 千卡
+              目标 <Text style={[figures, s.num]}>{target.kcal.toLocaleString('en-US')}</Text> 千卡
             </Text>
           )}
         </View>
@@ -270,18 +304,22 @@ function Nutrition({ date, eat, setup }: Pick<Props, 'date' | 'eat' | 'setup'>) 
       </View>
     </Card>
   );
-}
-function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
-  const { profile, training } = useBody();
+});
+const Week = React.memo(function Week({
+  date,
+  currentDay: now,
+  setDate,
+  week,
+}: Day & Pick<Props, 'setDate'> & { week: ReturnType<typeof useWeek> }) {
   const { small } = useLayout();
-  const days = weekOf(date);
-  const count = days.filter((d) => training.logs[d]?.status === 'finished').length;
-  const now = today();
-  const planned = days.filter((d) => !getSession(profile, training, d).rest).length;
+  const figures = React.useContext(FigureStyle);
+  const { days, count, planned } = week;
   return (
     <Card style={{ padding: small ? 14 : 22, gap: 14 }}>
       <View style={[between, s.wrap]}>
-        <Title>{days.includes(now) ? '本周训练' : localDate(date).getMonth() + 1 + '月训练'}</Title>
+        <Title>
+          {days.some((day) => day.date === now) ? '本周训练' : localDate(date).getMonth() + 1 + '月训练'}
+        </Title>
         <View style={[row, { gap: 8 }]}>
           {date !== now && <Link label="回到今天" onPress={() => setDate(now)} />}
           <Tap
@@ -303,9 +341,8 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
         </View>
       </View>
       <View style={between}>
-        {days.map((d, i) => {
+        {days.map(({ date: d, completed, rest }, i) => {
           const selected = d === date;
-          const { completed, rest } = getSession(profile, training, d);
           return (
             <Tap
               key={d}
@@ -324,7 +361,7 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
               }}
             >
               <Text style={{ fontSize: 15, color: selected ? 'white' : C.muted }}>{'一二三四五六日'[i]}</Text>
-              <Text style={[figures, { fontSize: 17, color: selected ? 'white' : C.ink }]}>
+              <Text style={[figures, { fontSize: 17, lineHeight: 23, color: selected ? 'white' : C.ink }]}>
                 {localDate(d).getDate()}
               </Text>
               <View style={{ height: 16, justifyContent: 'center' }}>
@@ -348,7 +385,7 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
       <View style={between}>
         <Hint>
           已完成{' '}
-          <Text style={s.num}>
+          <Text style={[figures, s.num]}>
             {count} / {planned}
           </Text>{' '}
           次
@@ -360,13 +397,21 @@ function Week({ date, setDate }: Pick<Props, 'date' | 'setDate'>) {
       </View>
     </Card>
   );
-}
-function Habits({ date }: { date: string }) {
-  const { habits: log, patch } = useBody();
-  const items = log[date] || {};
-  const future = date > today();
+});
+const Habits = React.memo(function Habits({ date, currentDay }: Day) {
+  const patch = useBody((s) => s.patch);
+
+  const future = date > currentDay;
   const [history, show] = useState(false);
+  const dates = useMemo(
+    () => Array.from({ length: history ? 7 : 1 }, (_, i) => addDays(date, -i)),
+    [date, history],
+  );
+  const entries = useBody(useShallow((s) => dates.map((d) => s.habits[d])));
+  const items = entries[0] || {};
   function toggle(name: Habit) {
+    const log = useBody.getState().habits;
+    const items = log[date] || {};
     patch({ habits: { ...log, [date]: { ...items, [name]: !items[name] } } });
   }
   return (
@@ -410,12 +455,12 @@ function Habits({ date }: { date: string }) {
         );
       })}
       {history &&
-        Array.from({ length: 7 }, (_, i) => addDays(date, -i)).map((d) => (
+        dates.map((d, index) => (
           <View style={[between, s.wrap]} key={d}>
             <Hint>{d.slice(5)}</Hint>
             <Hint>
               {habits
-                .filter(([n]) => log[d]?.[n])
+                .filter(([n]) => entries[index]?.[n])
                 .map(([n]) => n)
                 .join('、') || '未打卡'}
             </Hint>
@@ -423,11 +468,17 @@ function Habits({ date }: { date: string }) {
         ))}
     </Card>
   );
-}
-function Reminder({ date }: { date: string }) {
-  const { profile, training, hidden, patch } = useBody();
+});
+const Reminder = React.memo(function Reminder({ date, currentDay, session }: Day & { session: Session }) {
+  const profile = useBody((s) => s.profile);
+  const training = useBody((s) => s.training);
+  const hidden = useBody((s) => s.hidden);
+  const patch = useBody((s) => s.patch);
   const [expanded, show] = useState(false);
-  const t = sessionWithFeedback(profile, training, date, today());
+  const t = useMemo(
+    () => (session.completed ? sessionWithFeedback(profile, training, date, currentDay) : session),
+    [session, profile, training, date, currentDay],
+  );
   const id = t.rest ? 'rest' : t.started ? 'feedback' : 'prepare';
   if (hidden.includes(id) || t.stopped || (t.rest && t.title !== '休息日')) return null;
   const copy = t.completed
@@ -460,32 +511,35 @@ function Reminder({ date }: { date: string }) {
       )}
     </Card>
   );
-}
+});
 export default function TodayScreen(props: Props) {
-  const { date } = props;
+  const { date, currentDay, train, eat, setup, setDate } = props;
+  const week = useWeek(date);
+  const session = week.days.find((day) => day.date === date)!.session;
+  const day = { date, currentDay };
   const { wide } = useLayout();
   const gaps = wide ? 22 : 16;
   if (!wide)
     return (
       <View style={{ gap: gaps }}>
-        <Training {...props} />
-        <Nutrition {...props} />
-        <Week {...props} />
-        <Habits date={date} />
-        <Reminder date={date} />
+        <Training {...day} train={train} session={session} />
+        <Nutrition {...day} eat={eat} setup={setup} rest={session.rest} />
+        <Week {...day} setDate={setDate} week={week} />
+        <Habits {...day} />
+        <Reminder {...day} session={session} />
       </View>
     );
   return (
     <View style={{ gap: gaps }}>
       <View style={{ flexDirection: 'row', gap: gaps }}>
         <View style={{ flex: 1.58, gap: gaps }}>
-          <Training {...props} />
-          <Nutrition {...props} />
-          <Reminder date={date} />
+          <Training {...day} train={train} session={session} />
+          <Nutrition {...day} eat={eat} setup={setup} rest={session.rest} />
+          <Reminder {...day} session={session} />
         </View>
         <View style={{ flex: 1, gap: gaps }}>
-          <Week {...props} />
-          <Habits date={date} />
+          <Week {...day} setDate={setDate} week={week} />
+          <Habits {...day} />
         </View>
       </View>
     </View>
@@ -504,7 +558,7 @@ const s = StyleSheet.create({
     minHeight: 48,
     gap: 8,
   },
-  num: { ...figures, fontSize: 16 },
+  num: { fontSize: 16, lineHeight: 22 },
   chevron: {
     width: 30,
     height: 32,

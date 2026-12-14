@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { ArrowLeft, Check, ShieldCheck } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../ui';
+import { FigureStyle, Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../ui';
 import { Profile } from '../types';
 import { defaultProfile, draftFor, useBody, Draft } from '../store/body';
 import { diets, goals, steps } from '../utils/calculations';
@@ -75,29 +75,44 @@ export default function SetupScreen({
   close: () => void;
   finish: (receipt: ProfileReceipt | null) => void;
 }) {
-  const { draft, demo, profile, patch, activate, legacy, unsaved, retry, metrics } = useBody();
+  React.useContext(FigureStyle);
+  const hasDraft = useBody((s) => !!s.draft);
+  const demo = useBody((s) => s.demo);
+  const patch = useBody((s) => s.patch);
+  const activate = useBody((s) => s.activate);
+  const legacy = useBody((s) => s.legacy);
+  const unsaved = useBody((s) => s.unsaved);
+  const retry = useBody((s) => s.retry);
   const finishing = React.useRef(false);
   const creating = demo || adding;
   const needsSave = adding && unsaved;
-  const [consent, setConsent] = useState(!creating || (!!draft && !legacy));
+  const [consent, setConsent] = useState(!creating || (hasDraft && !legacy));
   const [error, setError] = useState('');
   const { width, fontScale } = useWindowDimensions();
   const stacked = width < 360 || fontScale > 1.2;
   const pane = React.useRef<ScrollView>(null);
-  const d = draft ?? draftFor(creating ? defaultProfile() : profile),
-    { step, profile: p, numbers } = d;
+  const step = useBody((s) => s.draft?.step ?? 0);
+  const empty = React.useMemo(defaultProfile, []);
+  const p = useBody((s) => s.draft?.profile ?? (creating ? empty : s.profile));
+  const raw = useBody((s) => (s.draft?.step === 0 ? s.draft.numbers : undefined));
+  const numbers = raw ?? draftFor(p).numbers;
+  function currentDraft() {
+    const state = useBody.getState();
+    return state.draft ?? draftFor(creating ? empty : state.profile);
+  }
   const [allergy, setAllergy] = useState(() => p.allergies.join('、'));
   const update = (delta: Partial<Draft>) => {
     setError('');
-    patch({ draft: { ...d, ...delta } });
+    patch({ draft: { ...currentDraft(), ...delta } });
   };
-  const edit = (delta: Partial<Profile>) => update({ profile: { ...p, ...delta } });
+  const edit = (delta: Partial<Profile>) => update({ profile: { ...currentDraft().profile, ...delta } });
   const move = (newStep: number) => {
     update({ step: newStep });
     pane.current?.scrollTo({ y: 0, animated: false });
   };
   function next(skip = false) {
     if (useBody.getState().switching || needsSave) return;
+    const { step, profile: p, numbers } = currentDraft();
     let nextP = { ...p, skipped: p.skipped.filter((i) => i !== step) };
     if (step === 0) {
       for (const field of Object.keys(range) as Field[]) {
@@ -183,7 +198,7 @@ export default function SetupScreen({
                   label="同意并继续"
                   onPress={() => {
                     setConsent(true);
-                    patch({ draft: d });
+                    patch({ draft: currentDraft() });
                     pane.current?.scrollTo({ y: 0, animated: false });
                   }}
                 />
@@ -260,7 +275,9 @@ export default function SetupScreen({
                           maxLength={6}
                           accessibilityLabel={labels[field]}
                           keyboardType={field === 'age' ? 'number-pad' : 'decimal-pad'}
-                          onChangeText={(v) => update({ numbers: { ...numbers, [field]: v.trim() } })}
+                          onChangeText={(v) =>
+                            update({ numbers: { ...currentDraft().numbers, [field]: v.trim() } })
+                          }
                         />
                         <Hint style={{ minWidth: 26 }}>{range[field][2]}</Hint>
                       </View>
@@ -318,6 +335,7 @@ export default function SetupScreen({
                       values={areas}
                       value={p.restrictions}
                       onPick={(area) => {
+                        const { metrics, profile } = useBody.getState();
                         if (
                           !creating &&
                           metrics.recovery[area] &&
@@ -327,7 +345,7 @@ export default function SetupScreen({
                           setError('请在「身体」里更新' + area + '部的恢复情况，再解除限制。');
                           return;
                         }
-                        edit({ restrictions: toggle(p.restrictions, area) });
+                        edit({ restrictions: toggle(currentDraft().profile.restrictions, area) });
                       }}
                     />
                     <Text style={s.label}>是否处于孕产期、哺乳期，或患有严重慢性病、进食障碍？</Text>
@@ -375,7 +393,9 @@ export default function SetupScreen({
                   </Text>
                 )}
                 <View style={[!stacked && row, { gap: 12, marginTop: 4 }]}>
-                  {step > 0 && <Button variant="soft" label="上一步" onPress={() => move(step - 1)} />}
+                  {step > 0 && (
+                    <Button variant="soft" label="上一步" onPress={() => move(currentDraft().step - 1)} />
+                  )}
                   <Button
                     style={!stacked && { flex: 1 }}
                     label={

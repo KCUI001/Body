@@ -30,7 +30,8 @@ export default function TrainingScreen({ mode, date, onMode }: Props) {
 }
 
 function Week({ date, onMode }: Omit<Props, 'mode'>) {
-  const { profile, training } = useBody();
+  const profile = useBody((s) => s.profile);
+  const training = useBody((s) => s.training);
   const now = today();
   const [offset, setOffset] = useState(0);
   const base = Math.max(0, Math.floor(dayGap(profile.start, date) / 7)) + offset;
@@ -185,18 +186,22 @@ function Conditions({
 }
 
 function Logbook({ onBack }: { onBack: () => void }) {
-  const { training, patch } = useBody();
+  const training = useBody((s) => s.training);
+  const patch = useBody((s) => s.patch);
   const logs = training.logs;
   const [filter, setFilter] = useState('全部');
   const [open, setOpen] = useState('');
   const [period, setPeriod] = useState(0);
   const end = addDays(today(), -period * 28);
   const begin = addDays(end, -27);
-  const dates = Object.keys(logs)
-    .filter((date) => logs[date].status !== 'active' || logs[date].sets.length)
-    .sort()
-    .reverse();
-  const muscles = ['全部', ...new Set(dates.flatMap((d) => logs[d].sets.map((x) => x.muscle)))];
+  const { dates, muscles } = React.useMemo(() => {
+    const dates = Object.keys(logs)
+      .filter((date) => logs[date].status !== 'active' || logs[date].sets.length)
+      .sort()
+      .reverse();
+    const muscles = ['全部', ...new Set(dates.flatMap((d) => logs[d].sets.map((x) => x.muscle)))];
+    return { dates, muscles };
+  }, [logs]);
   const filtered = dates
     .filter((date) => date >= begin && date <= end)
     .map((date) => ({

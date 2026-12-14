@@ -32,8 +32,13 @@ function labels(members: { id: string; name: string }[]) {
 }
 
 export function useMemberLabel() {
-  const { members, activeId, demo } = useBody();
-  return demo ? '建档草稿' : (labels(members).find((item) => item.id === activeId)?.label ?? '当前成员');
+  const members = useBody((s) => s.members);
+  const activeId = useBody((s) => s.activeId);
+  const demo = useBody((s) => s.demo);
+  return React.useMemo(
+    () => (demo ? '建档草稿' : (labels(members).find((item) => item.id === activeId)?.label ?? '当前成员')),
+    [demo, members, activeId],
+  );
 }
 
 type Member = ReturnType<typeof labels>[number];
@@ -66,7 +71,9 @@ function Portrait({ member }: { member?: Member }) {
 }
 
 export function MemberPicker({ side, setup }: { side: boolean; setup: () => void }) {
-  const { members, activeId, switching } = useBody();
+  const members = useBody((s) => s.members);
+  const activeId = useBody((s) => s.activeId);
+  const switching = useBody((s) => s.switching);
   const [open, setOpen] = useState(false);
   const list = labels(members);
   const current = list.find((item) => item.id === activeId);
@@ -113,7 +120,13 @@ export function MemberPicker({ side, setup }: { side: boolean; setup: () => void
 
 function MemberList({ list, setup, close }: { list: Member[]; setup: () => void; close: () => void }) {
   const motion = useDialog(close);
-  const { activeId, beginMember, switchMember, switching, demo, draft, unsaved } = useBody();
+  const activeId = useBody((s) => s.activeId);
+  const beginMember = useBody((s) => s.beginMember);
+  const switchMember = useBody((s) => s.switchMember);
+  const switching = useBody((s) => s.switching);
+  const demo = useBody((s) => s.demo);
+  const hasDraft = useBody((s) => !!s.draft);
+  const unsaved = useBody((s) => s.unsaved);
   const currentName = list.find((member) => member.id === activeId)?.label;
   const [error, setError] = useState(false);
   const busy = switching || motion.closing;
@@ -175,7 +188,7 @@ function MemberList({ list, setup, close }: { list: Member[]; setup: () => void;
               <UserRoundPlus size={23} color={C.blue} />
             </View>
             <Text style={{ fontSize: 17, fontWeight: '600', color: C.blue, flex: 1 }}>
-              {demo ? (draft ? '继续填写' : '建立我的档案') : '添加家人'}
+              {demo ? (hasDraft ? '继续填写' : '建立我的档案') : '添加家人'}
             </Text>
           </Tap>
           <Hint style={{ paddingTop: 12, borderTopColor: C.line, borderTopWidth: 1 }}>

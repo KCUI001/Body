@@ -18,7 +18,9 @@ import { Button, Card, Title, C, Tap, Hint, Link, between, row } from '../ui';
 import Constants from 'expo-constants';
 
 function DeleteData({ member }: { member: string }) {
-  const { erase, demo, switching } = useBody();
+  const erase = useBody((s) => s.erase);
+  const demo = useBody((s) => s.demo);
+  const switching = useBody((s) => s.switching);
   const [confirm, set] = useState(false);
   const [error, fail] = useState(false);
   const [busy, wait] = useState(false);
@@ -86,11 +88,17 @@ function SystemAccess() {
 
 export default function ProfileScreen({ setup }: { setup: () => void }) {
   const member = useMemberLabel();
-  const { profile: p, demo, draft, blocked, hidden, paused, patch } = useBody();
+  const p = useBody((s) => s.profile);
+  const demo = useBody((s) => s.demo);
+  const hasDraft = useBody((s) => !!s.draft);
+  const blocked = useBody((s) => s.blocked);
+  const hidden = useBody((s) => s.hidden);
+  const paused = useBody((s) => s.paused);
+  const patch = useBody((s) => s.patch);
   const [details, expand] = useState(false);
   const [error, fail] = useState(false);
   const progress = completeness(p);
-  const editLabel = draft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案';
+  const editLabel = hasDraft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案';
   const targets = targetsFor(p, false);
   const rest = targetsFor(p, true);
   return (
@@ -222,7 +230,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
           </View>
         )}
         <SystemAccess />
-        {(!demo || draft) && (
+        {(!demo || hasDraft) && (
           <>
             <Tap
               accessibilityLabel="导出我的数据"
