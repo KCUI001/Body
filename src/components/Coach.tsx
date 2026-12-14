@@ -94,11 +94,19 @@ function Conversation({
     [page, date, profile, training, food, now],
   );
   const ex = context.current?.exercise;
+  const year = date.slice(0, 4) !== now.slice(0, 4) ? date.slice(0, 4) + '年' : '';
+  const caption = [
+    demo && '示例',
+    date !== now && year + dateLabel(date),
+    page === '跟练' && ex ? '跟练 / ' + ex.name : (context.meal || date !== now) && page,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const [text, change] = useState('');
   const [answer, reply] = useState<Reply & { question: string; basedOn: Context }>();
   const [details, expand] = useState(false);
   const pane = React.useRef<ScrollView>(null);
-  const choices = questions(context);
+  const choices = questions(context).slice(0, context.meal || page === '跟练' ? 2 : 3);
 
   function send(q: string) {
     const state = useBody.getState();
@@ -184,17 +192,9 @@ function Conversation({
             <StopNotice setup={() => motion.dismiss(setup)} />
           ) : (
             <>
-              <Hint>
-                {demo ? '示例 · ' : ''}
-                {date.slice(0, 4) !== now.slice(0, 4) && date.slice(0, 4) + '年'}
-                {dateLabel(date)}　{page}
-                {page === '跟练' && ex ? ' / ' + ex.name : ''}
-              </Hint>
+              {!!caption && <Hint>{caption}</Hint>}
               {answer ? (
                 <View style={{ gap: 12 }}>
-                  <Text style={{ fontSize: 16, color: C.blue, fontWeight: '600', lineHeight: 24 }}>
-                    {answer.question}
-                  </Text>
                   {answer.warning && <Hint style={{ color: C.red }}>{answer.warning}</Hint>}
                   <Text style={{ fontSize: 16, color: C.ink, lineHeight: 26 }}>{answer.text}</Text>
                   {answer.action && (
@@ -227,7 +227,7 @@ function Conversation({
               ) : (
                 <>
                   {(context.meal || page === '饮食') && date <= now && (
-                    <Hint>输入食物库里的完整名称，就能核对份量再记录。</Hint>
+                    <Hint>输入完整食物名，核对份量后记录。</Hint>
                   )}
                   <View style={{ gap: 8, flexDirection: 'row', flexWrap: 'wrap' }}>
                     {choices.map((q) => (
@@ -239,7 +239,7 @@ function Conversation({
                           minHeight: 44,
                           paddingHorizontal: 13,
                           paddingVertical: 12,
-                          borderRadius: 15,
+                          borderRadius: 24,
                           backgroundColor: C.pale,
                         }}
                       >
@@ -249,7 +249,7 @@ function Conversation({
                   </View>
                 </>
               )}
-              <Hint>本机问答不保存对话。非医疗建议，急症请联系当地急救服务。</Hint>
+              <Hint>本机问答不保存对话 · 非医疗建议，急症请联系当地急救服务。</Hint>
             </>
           )}
         </ScrollView>

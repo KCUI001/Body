@@ -62,7 +62,7 @@ function Editor({
   );
 }
 
-function MeasurementEditor({
+export function MeasurementEditor({
   initial,
   close,
   saved,
@@ -377,7 +377,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
   };
   return (
     <View style={{ gap: 16 }}>
-      <Card style={{ gap: 12 }}>
+      <Card elevated style={{ gap: 10, padding: 16 }}>
         <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
           <Title>测量趋势</Title>
           <Tap onPress={() => setEdit(now)} style={s.add}>
@@ -440,14 +440,14 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
               active={points.indexOf(selected)}
               onSelect={(i) => setDay(points[i].date)}
             />
-            <View style={[between, { flexWrap: 'wrap', gap: 4 }]}>
-              <Hint>
+            <View style={[row, { flexWrap: 'wrap', gap: 12, justifyContent: 'center' }]}>
+              <Hint style={{ fontSize: 14, fontVariant: ['tabular-nums'] }}>
                 已记 {measured.length} / {days} 天
               </Hint>
               {measured.length < days && (
                 <View style={[row, { gap: 6 }]}>
                   <View style={{ width: 2, height: 9, backgroundColor: '#A8B5CA' }} />
-                  <Hint>未记录</Hint>
+                  <Hint style={{ fontSize: 14 }}>未记录</Hint>
                 </View>
               )}
             </View>

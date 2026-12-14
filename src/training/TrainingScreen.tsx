@@ -135,12 +135,21 @@ function Conditions({
   const { count, min, max, unavailable, shortened, retained, stopped } = week;
   const duration = min === max ? min : `${min}–${max}`;
   const generic = skipped.includes(3);
+  const matches = !generic && !skipped.includes(2) && count === days && min === minutes && max === minutes;
   return (
     <View style={[s.divider, { gap: 5, paddingTop: 14, paddingBottom: 6 }]}>
-      <Hint>
-        档案　每周 {days} 天 · 每次 {minutes} 分钟{skipped.includes(2) ? '（待确认）' : ''}
-      </Hint>
-      <Text style={s.name}>安排　{count ? `${count} 天 · 每次约 ${duration} 分钟` : '暂无可用课程'}</Text>
+      {matches ? (
+        <Text style={s.name}>
+          本周 {count} 天 · 每次约 {duration} 分钟
+        </Text>
+      ) : (
+        <>
+          <Hint>
+            档案　每周 {days} 天 · 每次 {minutes} 分钟{skipped.includes(2) ? '（待确认）' : ''}
+          </Hint>
+          <Text style={s.name}>安排　{count ? `${count} 天 · 每次约 ${duration} 分钟` : '暂无可用课程'}</Text>
+        </>
+      )}
       {generic && <Hint>健康限制待确认，暂用初学徒手通用计划。请先补齐档案，确认适合运动再开始。</Hint>}
       {!!restrictions.length && (
         <Hint>
@@ -156,7 +165,7 @@ function Conditions({
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
       >
-        <Text style={s.link}>核对训练条件</Text>
+        <Text style={s.link}>训练条件</Text>
         {open ? <ChevronUp color={C.blue} size={18} /> : <ChevronDown color={C.blue} size={18} />}
       </Tap>
       {open && (

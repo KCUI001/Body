@@ -31,6 +31,7 @@ test('F7-3 • 暂停本机档案仍可导出删除，区分未接入的系统�
   await expect(page.getByText('删除当前档案')).toBeVisible();
   await expect(page.getByText('目标怎么算？')).toHaveCount(0);
   const access = page.getByLabel('查看系统权限');
+  await expect(access).toHaveText('系统权限');
   await access.click();
   for (const phrase of ['不读取设备数据', '不调用相机', '不发送系统通知']) {
     await expect(page.getByText(new RegExp(phrase))).toBeVisible();

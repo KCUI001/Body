@@ -103,13 +103,22 @@ test('连点只记一组，退出和重载均续记下一组，跨周调整接�
   await absent(page, /下次训练|撤销调整/);
 });
 
+test('训练偏好与实际安排一致时只显示一行时长与天数', async ({ page }) => {
+  await openProfile(page, { days: 3, minutes: 35 });
+  await tab(page, '训练');
+  await see(page, '本周 3 天 · 每次约 35 分钟');
+  await absent(page, /档案\s*每周/);
+  await tap(page, '训练条件');
+  await see(page, /经验\s*初学/);
+});
+
 test('核对周计划差异，略过受限有氧日及休息日，疼痛停练不提供下次建议', async ({ page }) => {
   await openProfile(page, { days: 4, minutes: 35, venue: '居家', restrictions: ['膝'] });
   await tab(page, '训练');
   await see(page, /档案\s*每周 4 天 · 每次 35 分钟/);
   await see(page, /安排\s*3 天 · 每次约 12 分钟/);
   await see(page, /避开涉及膝的动作.*缩短课时.*1 天没有合适的动作/);
-  await tap(page, '核对训练条件');
+  await tap(page, '训练条件');
   await see(page, /场地\s*居家/);
   await see(page, /计划用到\s*徒手/);
   await tap(page, '开始');
@@ -137,7 +146,7 @@ test('核对周计划差异，略过受限有氧日及休息日，疼痛停练�
 test('旧档场地留空，未确认健康限制只安排通用计划，休息日不能写组', async ({ page }) => {
   await openProfile(page, { days: 3, minutes: 60, equipment: '健身房', experience: '进阶', skipped: [3] });
   await tab(page, '训练');
-  await tap(page, '核对训练条件');
+  await tap(page, '训练条件');
   await see(page, /场地\s*未填写/);
   await see(page, /经验\s*进阶/);
   await see(page, /可用器械\s*健身房器械/);

@@ -23,16 +23,12 @@ test('窄屏首屏显示课程和热量，首页与饮食页的三餐及练休�
   await text(page, '饮食详情').click();
   for (const amount of Object.values(meals)) await expect(text(page, amount + ' 千卡')).toBeVisible();
   await expect(text(page, '训练日 · 已摄入 1136 / 2060 千卡')).toBeInViewport();
-  for (const value of [
-    '还剩 924 千卡',
-    '78.7 / 98 克',
-    '还剩 19.3 克',
-    '124.4 / 271 克',
-    '还剩 146.6 克',
-    '35.7 / 65 克',
-    '还剩 29.3 克',
-  ])
+  for (const value of ['还剩 924 千卡', '78.7 / 98 克', '124.4 / 271 克', '35.7 / 65 克'])
     await expect(text(page, value)).toBeInViewport();
+  await expect(page.getByText(/^还剩 [\d.]+ 克$/)).toHaveCount(0);
+  const breakfast = page.getByLabel(/^早餐，4 项/);
+  await expect(breakfast).toContainText('燕麦');
+  await expect(breakfast.getByText('等 4 项')).toBeVisible();
   const details = page.getByLabel('营养明细');
   await expect(details).toHaveAttribute('aria-expanded', 'false');
   await details.click();
@@ -42,15 +38,15 @@ test('窄屏首屏显示课程和热量，首页与饮食页的三餐及练休�
   await page.getByLabel('前一天').click();
   await expect(text(page, '休息日 · 已摄入 0 / 1960 千卡')).toBeVisible();
   await expect(text(page, '0 / 784 千卡')).toBeVisible();
-  await expect(text(page, '还剩 246 克')).toBeVisible();
+  await expect(text(page, '0 / 246 克')).toBeVisible();
 });
 
-test('超出和剩余按每项实际值分别显示，删除餐次后同步还原', async ({ page }) => {
+test('热量显示超额，宏量显示实际值与目标，删除餐次后同步还原', async ({ page }) => {
   await page.getByLabel('记录晚餐').click();
   await text(page, '白米饭').click();
   await page.getByLabel('实际份量（克）').fill('1200');
   await text(page, '记入晚餐').click();
-  for (const value of ['超出 636 千卡', '超出 13 克', '超出 191.4 克', '还剩 26 克']) {
+  for (const value of ['超出 636 千卡', '111 / 98 克', '462.4 / 271 克', '39 / 65 克']) {
     await expect(text(page, value)).toBeVisible();
   }
   await tab(page, '今日');
@@ -108,3 +104,21 @@ test('未来休息日仅预览，离线跨午夜关闭旧餐次并按本地日�
   await page.getByLabel('前一天').click();
   await expect(text(page, '训练日 · 已摄入 1136 / 2060 千卡')).toBeVisible();
 });
+
+for (const width of [320, 390]) {
+  test(`${width} • 首页快捷入口可记体重和选餐，训练主操作在窄屏首屏内`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    for (const name of ['记体重', '记餐', '开始训练'])
+      await expect(text(page, name)).toBeInViewport({ ratio: 1 });
+    await text(page, '记体重').click();
+    await expect(text(page, '记录身体数据')).toBeVisible();
+    await page.getByLabel('关闭', { exact: true }).click();
+    await text(page, '记餐').click();
+    await text(page, '加餐').click();
+    await expect(page.getByLabel('搜索食物')).toBeVisible();
+    await tab(page, '今日');
+    await text(page, '开始训练').click();
+    await expect(text(page, '疼痛或不适')).toBeInViewport();
+    await expect(text(page, '完成本组')).toBeInViewport({ ratio: 1 });
+  });
+}

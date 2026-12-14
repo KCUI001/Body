@@ -3,6 +3,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import {
   ArrowRight,
+  Utensils,
+  Scale,
+  Dumbbell,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +21,7 @@ import {
 import { getSession, sessionWithFeedback } from '../training/model';
 import { Meal, meals, totals } from '../food/model';
 import { mealDisplay, nutrients } from '../food/nutritionDisplay';
+import { MeasurementEditor } from '../metrics/BodyScreen';
 import { Bowl } from '../components/Bowl';
 import { useBody, Habit } from '../store/body';
 import { addDays, localDate, today, weekOf, dateLabel } from '../utils/date';
@@ -88,19 +92,29 @@ const Training = React.memo(function Training({
   const stacked = small || enlarged;
   const primary = now && !t.rest && !ended;
   return (
-    <View style={[!stacked && between, { gap: 16, paddingVertical: small ? 6 : 14, paddingHorizontal: 4 }]}>
+    <Card elevated style={[!stacked && between, { gap: 12, padding: tiny ? 14 : small ? 18 : 24 }]}>
       <View style={{ gap: 9, flexShrink: 1 }}>
         {ended && (
           <Text style={[s.detail, { color: t.completed ? C.green : C.red }]}>
             {t.completed ? '训练已结束' : '训练已停止'}
           </Text>
         )}
-        <Text
-          accessibilityRole="header"
-          style={{ color: paused ? C.red : C.ink, fontWeight: '800', fontSize: tiny ? 24 : small ? 27 : 31 }}
-        >
-          {t.title}
-        </Text>
+        <View style={[row, { gap: 10 }]}>
+          <View style={{ padding: 9, borderRadius: 14, backgroundColor: t.rest ? C.pale : C.mintSoft }}>
+            {t.rest ? <Moon size={22} color={C.blue} /> : <Dumbbell size={22} color={C.green} />}
+          </View>
+          <Text
+            accessibilityRole="header"
+            style={{
+              flexShrink: 1,
+              color: paused ? C.red : C.ink,
+              fontWeight: '800',
+              fontSize: tiny ? 24 : small ? 27 : 31,
+            }}
+          >
+            {t.title}
+          </Text>
+        </View>
         {t.rest ? (
           <Text style={[s.detail, paused && { color: C.red }]}>
             {t.title === '休息日' ? '给身体一点恢复时间。' : t.note}
@@ -133,17 +147,54 @@ const Training = React.memo(function Training({
         </Text>
         {!primary && <ArrowRight size={17} color={C.blue} />}
       </Tap>
-    </View>
+    </Card>
   );
 });
 
+function QuickLog({ date, currentDay, eat }: Day & Pick<Props, 'eat'>) {
+  const [measuring, measure] = useState(false);
+  const [choosing, choose] = useState(false);
+  if (date > currentDay) return null;
+  return (
+    <View>
+      <View style={[row, { gap: 10 }]}>
+        <Tap accessibilityState={{ expanded: choosing }} style={s.quick} onPress={() => choose(!choosing)}>
+          <Utensils size={17} color={C.blue} />
+          <Text style={s.quickText}>记餐</Text>
+        </Tap>
+        <Tap style={s.quick} onPress={() => measure(true)}>
+          <Scale size={18} color={C.blue} />
+          <Text style={s.quickText}>记体重</Text>
+        </Tap>
+      </View>
+      {choosing && (
+        <View style={[between, s.wrap]}>
+          {meals.map((meal) => (
+            <Link
+              key={meal}
+              label={meal}
+              onPress={() => {
+                choose(false);
+                eat(meal);
+              }}
+            />
+          ))}
+        </View>
+      )}
+      {measuring && (
+        <MeasurementEditor initial={date} close={() => measure(false)} saved={() => measure(false)} />
+      )}
+    </View>
+  );
+}
+
 function Progress({ fraction, color }: { fraction: number; color: string }) {
   return (
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: C.bg }}>
+    <View style={{ height: 8, borderRadius: 4, backgroundColor: C.bg }}>
       <View
         style={{
-          height: 6,
-          borderRadius: 3,
+          height: 8,
+          borderRadius: 4,
           backgroundColor: color,
           width: `${Math.min(100, fraction * 100)}%`,
         }}
@@ -175,7 +226,7 @@ const Nutrition = React.memo(function Nutrition({
     <Card
       style={{
         padding: tiny ? 14 : small ? 17 : 24,
-        gap: small ? 14 : 21,
+        gap: small ? 12 : 20,
         flexGrow: 1,
         justifyContent: 'space-between',
       }}
@@ -188,7 +239,16 @@ const Nutrition = React.memo(function Nutrition({
         {remaining !== null ? (
           <Text style={s.detail}>
             {remaining < 0 ? '超出' : '还可摄入'}{' '}
-            <Text style={[figures, { fontSize: tiny ? 26 : 30, lineHeight: tiny ? 36 : 41, color: C.blue }]}>
+            <Text
+              style={[
+                figures,
+                {
+                  fontSize: tiny ? 29 : 34,
+                  lineHeight: tiny ? 38 : 44,
+                  color: remaining < 0 ? C.red : C.blue,
+                },
+              ]}
+            >
               {Math.abs(remaining).toLocaleString('en-US')}
             </Text>{' '}
             千卡
@@ -232,7 +292,7 @@ const Nutrition = React.memo(function Nutrition({
           >
             <View style={[!compactMeal && between, { flexWrap: 'wrap', gap: 4 }]}>
               <Text style={{ fontSize: 15, color: C.ink, fontWeight: '600' }}>{name}</Text>
-              <Text style={s.detail}>{eaten[key]} 克</Text>
+              <Text style={[figures, s.detail]}>{eaten[key]} 克</Text>
             </View>
             {target && <Progress fraction={eaten[key] / target[key]} color={color} />}
           </View>
@@ -240,7 +300,7 @@ const Nutrition = React.memo(function Nutrition({
       </View>
       <View style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, gap: 10 }}>
         <View style={[between, s.wrap]}>
-          <Text style={{ color: C.ink, fontWeight: '600', fontSize: 15 }}>三餐热量</Text>
+          <Text style={{ color: C.ink, fontWeight: '600', fontSize: 15 }}>三餐</Text>
           <Text style={s.unit}>
             {future
               ? target
@@ -311,7 +371,7 @@ const Week = React.memo(function Week({
   setDate,
   week,
 }: Day & Pick<Props, 'setDate'> & { week: ReturnType<typeof useWeek> }) {
-  const { small } = useLayout();
+  const { small, tiny } = useLayout();
   const figures = React.useContext(FigureStyle);
   const { days, count, planned } = week;
   return (
@@ -340,7 +400,7 @@ const Week = React.memo(function Week({
           </Tap>
         </View>
       </View>
-      <View style={between}>
+      <View style={[between, tiny && { flexWrap: 'wrap', justifyContent: 'center' }]}>
         {days.map(({ date: d, completed, rest }, i) => {
           const selected = d === date;
           return (
@@ -351,7 +411,8 @@ const Week = React.memo(function Week({
               onPress={() => setDate(d)}
               style={{
                 flex: 1,
-                maxWidth: 45,
+                flexBasis: tiny ? '24%' : 0,
+                maxWidth: tiny ? '25%' : 45,
                 alignItems: 'center',
                 paddingTop: 10,
                 paddingBottom: 5,
@@ -382,7 +443,7 @@ const Week = React.memo(function Week({
           );
         })}
       </View>
-      <View style={between}>
+      <View style={[between, s.wrap]}>
         <Hint>
           已完成{' '}
           <Text style={[figures, s.num]}>
@@ -518,11 +579,13 @@ export default function TodayScreen(props: Props) {
   const session = week.days.find((day) => day.date === date)!.session;
   const day = { date, currentDay };
   const { wide } = useLayout();
-  const gaps = wide ? 22 : 16;
+  const gaps = wide ? 20 : 12;
+  const quickLog = <QuickLog key={date} {...day} eat={eat} />;
   if (!wide)
     return (
       <View style={{ gap: gaps }}>
         <Training {...day} train={train} session={session} />
+        {quickLog}
         <Nutrition {...day} eat={eat} setup={setup} rest={session.rest} />
         <Week {...day} setDate={setDate} week={week} />
         <Habits {...day} />
@@ -534,6 +597,7 @@ export default function TodayScreen(props: Props) {
       <View style={{ flexDirection: 'row', gap: gaps }}>
         <View style={{ flex: 1.58, gap: gaps }}>
           <Training {...day} train={train} session={session} />
+          {quickLog}
           <Nutrition {...day} eat={eat} setup={setup} rest={session.rest} />
           <Reminder {...day} session={session} />
         </View>
@@ -546,6 +610,8 @@ export default function TodayScreen(props: Props) {
   );
 }
 const s = StyleSheet.create({
+  quick: { ...row, flex: 1, gap: 7, justifyContent: 'center', backgroundColor: C.pale, borderRadius: 14 },
+  quickText: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: C.blue },
   unit: { fontSize: 14, color: C.muted },
   wrap: { flexWrap: 'wrap', gap: 6 },
   detail: { fontSize: 15, color: C.muted, flexShrink: 1 },
