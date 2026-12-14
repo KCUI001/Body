@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, Switch, Linking, Platform } from 'react-native';
+import { View, Text, Switch, Linking, Platform, Pressable } from 'react-native';
 import { Download, Trash2, ShieldCheck, ChevronRight, UserRound } from 'lucide-react-native';
+import PreviewHost from './onboarding/PreviewHost';
+import { headFor, memberPrefix, firstId } from '../store/local';
 import { useBody } from '../store/body';
+import { TabActive } from '../navigation/TabHost';
 import { useMemberLabel } from '../navigation/MemberPicker';
 import {
   calculateBMI,
@@ -16,6 +19,122 @@ import { exportData } from '../utils/export';
 import { ruleVersion } from '../utils/safety';
 import { Button, Card, Title, C, Tap, Hint, Link, between, row } from '../ui';
 import Constants from 'expo-constants';
+
+type Session = ReturnType<typeof useBody.getState>;
+function available(s: Session) {
+  return s.ready && !s.failed && !s.unsaved && !s.switching && !s.risk;
+}
+function PreviewEntry() {
+  const active = React.useContext(TabActive);
+  const [stale, setStale] = useState(false);
+  const enabled = useBody(available) && active && !stale;
+  const trigger = React.useRef<View>(null);
+  const [open, setOpen] = useState(false);
+  const generation = React.useRef(0);
+  React.useLayoutEffect(() => {
+    if (!enabled) setOpen(false);
+    return () => {
+      generation.current++;
+    };
+  }, [enabled]);
+  const exit = React.useCallback(() => setOpen(false), []);
+  async function enter() {
+    const before = useBody.getState();
+    if (!enabled || !available(before)) return;
+    const run = ++generation.current;
+    // Wait for production writes from an earlier editor before mounting any preview UI.
+    await before.flushDraft();
+    if (run === generation.current && trigger.current && before === useBody.getState()) setOpen(true);
+  }
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    const { sessionKey, activeId, paused } = useBody.getState();
+    const unsubscribe = useBody.subscribe((s) => {
+      if (!available(s) || s.sessionKey !== sessionKey || s.activeId !== activeId || s.paused !== paused)
+        exit();
+    });
+    const button = trigger.current;
+    if (Platform.OS !== 'web' || !(button instanceof HTMLElement))
+      return () => {
+        unsubscribe();
+        button?.focus();
+      };
+    // RN Web portals sit outside the app root. Keep the mounted tabs out of keyboard navigation.
+    const root = button.closest<HTMLElement>('#root');
+    const inert = root?.inert;
+    const hidden = root?.getAttribute('aria-hidden');
+    if (root) {
+      root.inert = true;
+      root.setAttribute('aria-hidden', 'true');
+    }
+    function changedMember() {
+      setStale(true);
+      exit();
+    }
+    function storage({ key, oldValue, newValue }: StorageEvent) {
+      if (key === null) return changedMember();
+      if (
+        key !== headFor(firstId) &&
+        !(key.startsWith(memberPrefix) && !key.slice(memberPrefix.length).includes(':'))
+      )
+        return;
+      try {
+        if (
+          !oldValue ||
+          !newValue ||
+          JSON.parse(oldValue).member?.order !== JSON.parse(newValue).member?.order
+        )
+          changedMember();
+      } catch {
+        changedMember();
+      }
+    }
+    window.addEventListener('storage', storage);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('storage', storage);
+      if (root) {
+        root.inert = !!inert;
+        if (hidden == null) root.removeAttribute('aria-hidden');
+        else root.setAttribute('aria-hidden', hidden);
+      }
+      if (button.isConnected && !button.closest('[inert]')) button.focus({ preventScroll: true });
+    };
+  }, [open, exit]);
+  return (
+    <>
+      <Pressable
+        ref={trigger}
+        accessibilityRole="button"
+        accessibilityLabel="预览首次打开样式"
+        disabled={!enabled}
+        onPress={enter}
+        style={({ pressed }) => [
+          between,
+          {
+            gap: 10,
+            padding: 16,
+            backgroundColor: C.surface,
+            borderRadius: 18,
+            opacity: !enabled || pressed ? 0.55 : 1,
+          },
+        ]}
+      >
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: C.blue, fontSize: 16, fontWeight: '600' }}>预览首次打开样式</Text>
+          <Hint>仅用虚构资料体验欢迎页与建档，不影响真实档案</Hint>
+        </View>
+        <ChevronRight color={C.muted} size={18} />
+      </Pressable>
+      {stale && (
+        <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
+          其他窗口更改了成员，请刷新页面后核对当前档案。
+        </Text>
+      )}
+      {open && enabled && <PreviewHost exit={exit} />}
+    </>
+  );
+}
 
 function DeleteData({ member }: { member: string }) {
   const erase = useBody((s) => s.erase);
@@ -257,6 +376,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
         )}
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}
       </Card>
+      <PreviewEntry />
       <Hint style={{ textAlign: 'center' }}>
         Body {Constants.expoConfig?.version}
         {Platform.OS === 'android' && Constants.expoConfig?.android?.versionCode
