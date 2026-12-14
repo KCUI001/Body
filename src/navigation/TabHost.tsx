@@ -36,8 +36,8 @@ function useTabs(initialNotice: string, dismissReceipt: () => void) {
     notify('');
     dismissReceipt();
     // Native Modal consumes navigation. On web a shortcut can still target
-    // the bar behind a portal. Discard that editor before hiding its owner.
-    if (Platform.OS === 'web' && document.querySelector('[role="dialog"]')) {
+    // the bar behind a portal, even on the first frame before Modal.onShow sets role="dialog".
+    if (Platform.OS === 'web' && document.querySelector('[role="dialog"], [data-testid="dialog-panel"]')) {
       const tab = selected.current;
       setPages((old) => ({ ...old, [tab]: { ...old[tab], revision: old[tab]!.revision + 1 } }));
     }
