@@ -228,6 +228,7 @@ export function createFamilyStore(storage: Storage) {
   async function check() {
     const actual = await index(storage);
     if (
+      (!writer && generation !== generations.get(storage)) ||
       actual.length !== rows.length ||
       actual.some((row, i) => row.raw !== rows[i].raw || row.id !== rows[i].id) ||
       (!rows.length &&
@@ -330,7 +331,7 @@ export function createFamilyStore(storage: Storage) {
     if (pending && rows[0]?.id !== pending) {
       return exclusive(async () => {
         await reserveChange();
-        return write(snapshot);
+        return write(snapshot, true);
       });
     }
     async function publish(revision?: string) {
@@ -364,8 +365,11 @@ export function createFamilyStore(storage: Storage) {
     return edit;
   }
 
-  async function write(snapshot: Snapshot) {
-    await current.save(snapshot);
+  async function write(snapshot: Snapshot, reserved = false) {
+    // Native setItem can yield after the last head check. Serialize that
+    // publication with deletes/switches, leaving shard staging interruptible.
+    // The first pending-member write already holds the transition lock.
+    await current.save(snapshot, writer || reserved ? undefined : exclusive);
     if (snapshot.data) {
       pending = null;
       if (rows[0].id === firstId && (await storage.getItem(legacyKey)) !== null)

@@ -144,6 +144,7 @@ export function validateMember({ data: d, draft }: Snapshot) {
   if (
     draft &&
     (!validProfile(draft.profile) ||
+      (draft.allergyText !== undefined && typeof draft.allergyText !== 'string') ||
       !Number.isInteger(draft.step) ||
       !draft.numbers ||
       [draft.numbers.age, draft.numbers.height, draft.numbers.weight].some((v) => typeof v !== 'string'))
@@ -253,7 +254,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     return manifest;
   }
 
-  async function save(snapshot: Snapshot) {
+  async function save(snapshot: Snapshot, lockCommit?: (commit: () => Promise<void>) => Promise<void>) {
     validate(snapshot);
     const stored = await storage.getItem(head);
     if (
@@ -300,9 +301,13 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       }
       // AsyncStorage on web settles in microtasks. Keep the commit in the same
       // event turn, even when the user reloads immediately after a tap.
-      if (slot) await slot.check();
-      if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
-      await storage.setItem(head, json);
+      const commit = async () => {
+        if (slot) await slot.check();
+        if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
+        await storage.setItem(head, json);
+      };
+      if (lockCommit) await lockCommit(commit);
+      else await commit();
     } catch (error) {
       pendingRemoval = writes.map(([key]) => key);
       await cleanup().catch(() => {});

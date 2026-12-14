@@ -34,7 +34,7 @@ async function add(get, name) {
   if (!get().demo) assert.equal(await get().beginMember(), true);
   const p = profile(name);
   get().patch({ draft: draftFor(p) });
-  get().activate(p);
+  assert.equal(await get().activate(p), true);
   await get().retry();
   assert.equal(get().unsaved, false);
   return get().activeId;
@@ -143,7 +143,7 @@ test('首次完成写入失败保留草稿，拒绝带错切换，重试保留 I
     if (k === first && !JSON.parse(v).draft) throw Error('quota');
     await put(k, v);
   };
-  s().activate(p);
+  assert.equal(await s().activate(p), true);
   const id = s().activeId;
   assert.equal(await s().beginMember(), false);
   assert.equal(s().unsaved, true);
