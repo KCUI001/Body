@@ -1,3 +1,4 @@
+import { isAvatarId } from '../types';
 import type AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Data, Draft } from './body';
 import type { Food } from '../food/library';
@@ -126,6 +127,7 @@ function validProfile(p: Data['profile']) {
   return (
     p &&
     typeof p.name === 'string' &&
+    (p.avatarId === undefined || isAvatarId(p.avatarId)) &&
     typeof p.start === 'string' &&
     strings(p.restrictions) &&
     strings(p.allergies) &&

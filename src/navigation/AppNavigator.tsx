@@ -40,7 +40,7 @@ import type { Meal } from '../food/model';
 import ProfileScreen from '../screens/ProfileScreen';
 import { TabHost, TabPane, type Tabs, type Tab, type Page } from './TabHost';
 import FirstSetup from './FirstSetup';
-import { MemberPicker, useMemberLabel } from './MemberPicker';
+import { MemberPicker } from './MemberPicker';
 import WelcomeScreen from '../screens/WelcomeScreen';
 import SetupScreen from '../screens/SetupScreen';
 import ProfileReceiptCard from '../screens/ProfileReceiptCard';
@@ -57,25 +57,10 @@ const tabs = [
 type Routes = { Main: { notice?: string } | undefined; Setup: undefined };
 const Stack = createNativeStackNavigator<Routes>();
 
-function Nav({
-  tab,
-  pick,
-  side,
-  setup,
-}: {
-  tab: Tab;
-  pick: (t: Tab) => void;
-  side: boolean;
-  setup: () => void;
-}) {
+function Nav({ tab, pick, side }: { tab: Tab; pick: (t: Tab) => void; side: boolean }) {
   const wide = useWindowDimensions().width > 1180;
   return (
     <View style={side ? [s.side, { width: wide ? 218 : 182 }] : s.bottom}>
-      {side && (
-        <View style={{ marginBottom: 28 }}>
-          <MemberPicker key={tab} side setup={setup} />
-        </View>
-      )}
       {tabs.map(([name, Icon]) => {
         const on = tab === name;
         const color = on ? C.blue : C.muted;
@@ -178,12 +163,10 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
   const { active } = React.useContext(Motion);
   const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
-  const demoName = useBody((s) => (s.demo ? s.profile.name : ''));
   const demo = useBody((s) => s.demo);
   const hasDraft = useBody((s) => !!s.draft);
   const unsaved = useBody((s) => s.unsaved);
   const retry = useBody((s) => s.retry);
-  const member = useMemberLabel();
   const {
     tab,
     page: { date, mode, meal },
@@ -236,13 +219,18 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
     const handle = BackHandler.addEventListener('hardwareBackPress', () => onBack.current());
     return () => handle.remove();
   }, [focused]);
-  const nav = <Nav key={currentDay + tabs.safety} tab={tab} pick={select} setup={setup} side={side} />;
-  const hours = new Date().getHours();
-  const hello =
-    hours < 6 ? '夜深了' : hours < 11 ? '早上好' : hours < 14 ? '中午好' : hours < 18 ? '下午好' : '晚上好';
+  const nav = <Nav key={currentDay + tabs.safety} tab={tab} pick={select} side={side} />;
   const compact = width < 540;
   const narrow = width / fontScale < 370;
-  const greeting = demo ? (narrow ? hello : hello + '，' + demoName) : hello + '，' + member;
+  const secondLine = home && width / fontScale < 440;
+  const setupAction = (
+    <Tap style={[row, { gap: 4, minHeight: 44 }]} onPress={setup}>
+      <Text style={{ color: compact ? C.blue : C.muted, fontSize: 15 }}>
+        {hasDraft ? '继续填写' : compact ? '示例 · 建档' : side ? '使用我的档案' : '示例 · 建立档案'}
+      </Text>
+      {!compact && <ChevronRight size={15} color={C.muted} />}
+    </Tap>
+  );
   const dateText = narrow ? dateLabel(date).replace('  星期', ' 周') : dateLabel(date);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: side ? C.bg : 'white' }}>
@@ -262,51 +250,34 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                   maxWidth: home ? 1112 : 760,
                   gap: 8,
                   paddingTop: compact ? 15 : 28,
-                  paddingBottom: compact ? 16 : 24,
+                  paddingBottom: home ? 0 : compact ? 16 : 24,
                 },
               ]}
             >
               <View style={[row, { gap: 9, flex: 1 }]}>
-                {!side && !sub && (
-                  <MemberPicker key={tab + currentDay + tabs.safety} side={false} setup={setup} />
-                )}
+                {home && !sub && focused && <MemberPicker key={currentDay + tabs.safety} setup={setup} />}
                 {sub && (
                   <Tap accessibilityLabel="返回" hitSlop={8} onPress={() => open(tab, date)}>
                     <ArrowLeft color={C.ink} size={22} />
                   </Tap>
                 )}
-                <View style={{ gap: 6, flex: 1 }}>
+                {!home && (
                   <Text
                     numberOfLines={1}
                     accessibilityRole="header"
-                    style={{ fontSize: compact ? (narrow ? 19 : 21) : 27, fontWeight: '700', color: C.ink }}
+                    style={{
+                      flex: 1,
+                      fontSize: compact ? (narrow ? 19 : 21) : 27,
+                      fontWeight: '700',
+                      color: C.ink,
+                    }}
                   >
-                    {home ? (date === today() && !blocked && !paused ? greeting : '今日') : page}
+                    {page}
                   </Text>
-                  {home && (
-                    <View style={[row, { gap: 5, flexWrap: 'wrap' }]}>
-                      {!compact && <CalendarDays size={15} color={C.muted} />}
-                      <Text style={{ fontSize: compact ? 14 : 15, color: C.muted }}>{dateText}</Text>
-                      {date !== today() && <Link label="今天" onPress={() => open('今日')} />}
-                    </View>
-                  )}
-                </View>
+                )}
               </View>
               <View style={[row, { gap: compact ? 8 : 16 }]}>
-                {demo && (
-                  <Tap style={[row, { gap: 4, minHeight: 40 }]} onPress={setup}>
-                    <Text style={{ color: compact ? C.blue : C.muted, fontSize: 15 }}>
-                      {hasDraft
-                        ? '继续填写'
-                        : compact
-                          ? '示例 · 建档'
-                          : side
-                            ? '使用我的档案'
-                            : '示例 · 建立档案'}
-                    </Text>
-                    {!compact && <ChevronRight size={15} color={C.muted} />}
-                  </Tap>
-                )}
+                {!secondLine && demo && setupAction}
                 {!paused && (
                   <Tap
                     accessibilityLabel="问教练"
@@ -321,6 +292,27 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                 )}
               </View>
             </View>
+            {home && (
+              <View
+                style={[
+                  between,
+                  {
+                    alignSelf: 'center',
+                    width: '100%',
+                    maxWidth: 1112,
+                    flexWrap: 'wrap',
+                    paddingVertical: secondLine && demo ? 0 : 8,
+                  },
+                ]}
+              >
+                <View style={[row, { gap: 5, flexWrap: 'wrap', flexShrink: 1 }]}>
+                  {!compact && <CalendarDays size={15} color={C.muted} />}
+                  <Text style={{ fontSize: compact ? 14 : 15, color: C.muted }}>{dateText}</Text>
+                  {date !== today() && <Link label="今天" onPress={() => open('今日')} />}
+                </View>
+                {secondLine && demo && setupAction}
+              </View>
+            )}
           </View>
           {tabs.visited.map((name) => {
             const visible = name === tab;

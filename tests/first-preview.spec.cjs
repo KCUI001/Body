@@ -14,6 +14,7 @@ async function create(p, name = '甲') {
     await p.goto('/');
     await press(p, '开始建档');
   } else {
+    await tab(p, '今日');
     await press(p, '切换档案，当前为甲');
     await press(p, '添加家人');
     await expect(p.getByText(/请先征得家人同意/)).toBeVisible();
@@ -129,6 +130,8 @@ test('双成员、暂停、训练组、餐次与修改中草稿在十轮预览�
   await press(p, '编辑档案');
   await input(p, '称呼').fill('未完成改名');
   await press(p, '返回');
+  // Capture the scroll baseline only after the edit screen has returned focus to this member.
+  await expect(button(p, '继续填写档案')).toBeFocused();
   await button(p, entry).scrollIntoViewIfNeeded();
   await expect.poll(async () => JSON.stringify((await snapshot(p)).local)).toContain('未完成改名');
   const before = await snapshot(p);
@@ -155,6 +158,8 @@ test('双成员、暂停、训练组、餐次与修改中草稿在十轮预览�
     await press(p, '同意并继续');
     await expect(input(p, '称呼')).toHaveValue('');
     await expect(input(p, '称呼')).toHaveAttribute('autocomplete', 'off');
+    await press(p, '头像，薄荷发带');
+    await expect(button(p, '头像，薄荷发带')).toHaveAttribute('aria-selected', 'true');
     await input(p, '称呼').fill('虚构' + i);
     await input(p, '年龄').fill('999');
     await press(p, '下一步');
@@ -184,7 +189,7 @@ test('双成员、暂停、训练组、餐次与修改中草稿在十轮预览�
       else await p.keyboard.press('Escape');
     }
     await expect(button(p, entry)).toBeFocused();
-    await member(p, '乙');
+    await expect(p.getByText('乙', { exact: true })).toBeVisible();
     expect(await scroll()).toBe(y);
     expect(await observer.read()).toEqual(mutex);
     expect(await snapshot(p)).toEqual(before);

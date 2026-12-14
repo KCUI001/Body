@@ -33,12 +33,14 @@ async function start(page, name) {
   await create(page, name);
 }
 async function add(page) {
+  await tab(page, '今日');
   await avatar(page).click();
   await click(page, '添加家人');
   await expect(button(page, '同意并继续')).toBeVisible();
   await expect(button(page, '先看示例')).toHaveCount(0);
 }
 async function switchTo(page, name) {
+  await tab(page, '今日');
   await avatar(page).click();
   await click(page, '切换到' + name);
   await active(page, name);
@@ -156,7 +158,8 @@ test('宽屏同名成员可区分，受限档案不改变另一人的课程或�
   await p.setViewportSize({ width: 1280, height: 820 });
   await start(p, '同名');
   const pos = await avatar(p).boundingBox();
-  expect(pos.x).toBeLessThan(60);
+  expect(pos.x).toBeGreaterThan(218);
+  expect(pos.x).toBeLessThan(280);
   expect(pos.y).toBeLessThan(75);
   await add(p);
   await create(p, '同名', '16');
@@ -193,6 +196,7 @@ test('保存失败不能丢弃当前记录换人，重试后快速切换只切�
   await expect(button(p, '重试保存')).toBeVisible();
   await avatar(p).click();
   await expect(button(p, '切换到小宁')).toBeDisabled();
+  await expect(p.getByText(/有记录尚未保存/)).not.toContainText('刷新');
   await click(p, '关闭档案列表');
   await click(p, '重试保存');
   await expect(button(p, '重试保存')).toHaveCount(0);

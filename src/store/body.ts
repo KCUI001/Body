@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { firstId, headFor, Snapshot, Storage } from './local';
-import { createFamilyStore, exclusive, Member, PrivacyChanged } from './family';
+import { createFamilyStore, exclusive, Member, memberOf, PrivacyChanged } from './family';
 import { stopActive } from './concurrent';
 import { remember, takePending } from './reload';
 import { Profile, Risk } from '../types';
@@ -238,7 +238,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         ...data,
         draft,
         paused,
-        members: members.map((m) => (m.id === activeId ? { ...m, name: data.profile.name } : m)),
+        members: members.map((m) => (m.id === activeId ? memberOf(m.id, data.profile) : m)),
         blocked: !!data.risk || profileRisk(data.profile),
         unsaved: false,
         legacy: false,
@@ -444,8 +444,10 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         }
         const next = { ...state, ...delta };
         const members =
-          !state.demo && delta.profile && state.profile.name !== delta.profile.name
-            ? state.members.map((m) => (m.id === state.activeId ? { ...m, name: next.profile.name } : m))
+          !state.demo &&
+          delta.profile &&
+          (state.profile.name !== delta.profile.name || state.profile.avatarId !== delta.profile.avatarId)
+            ? state.members.map((m) => (m.id === state.activeId ? memberOf(m.id, next.profile) : m))
             : state.members;
         // Keep the new-member form closed until its first publication settles.
         const starting = state.adding && !state.draft && !!delta.draft;
@@ -564,7 +566,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
             };
           }
           const activeId = s.activeId ?? newId;
-          const member = { id: activeId, name: profile.name };
+          const member = memberOf(activeId, profile);
           const members = s.demo
             ? [...s.members, member]
             : s.members.map((m) => (m.id === activeId ? member : m));
