@@ -129,6 +129,46 @@ test('头像保存、改档、导出与切换后重开，同名尾号保留，�
   );
 });
 
+test('200% 字体下同头像家人的英文长名末尾 01 和 02 完整可见', async ({ page: p }) => {
+  const names = ['FamilyMember01', 'FamilyMember02'];
+  await create(p, '甲');
+  for (const name of names) await create(p, name, true);
+  await trigger(p).click();
+  await press(p, '切换到甲');
+  await press(p, '切换档案，当前为甲');
+  await doubleFont(panel(p));
+  await anchored(p, 320, 568);
+
+  const box = await panel(p).boundingBox();
+  const [scrollWidth, clientWidth] = await panel(p)
+    .locator('div')
+    .first()
+    .evaluate((el) => [el.scrollWidth, el.clientWidth]);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  for (const name of names) {
+    const item = button(p, '切换到' + name);
+    await expect(item.locator('svg').first().locator('circle').first()).toHaveAttribute('fill', '#DDF4F7');
+    const label = item.getByText(name, { exact: true });
+    await expect(label).toHaveCSS('font-size', '34px');
+    const tail = await label.evaluate((el) => {
+      const text = el.firstChild;
+      const range = document.createRange();
+      range.setStart(text, text.length - 2);
+      range.setEnd(text, text.length);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+      return { value: range.toString(), left, right, top, bottom };
+    });
+    const row = await item.boundingBox();
+    expect(tail.value).toBe(name.slice(-2));
+    expect(tail.right).toBeGreaterThan(tail.left);
+    expect(tail.bottom).toBeGreaterThan(tail.top);
+    expect(tail.left).toBeGreaterThanOrEqual(Math.max(box.x, row.x));
+    expect(tail.right).toBeLessThanOrEqual(Math.min(box.x + box.width, row.x + row.width));
+    expect(tail.top).toBeGreaterThanOrEqual(Math.max(box.y, row.y));
+    expect(tail.bottom).toBeLessThanOrEqual(Math.min(box.y + box.height, row.y + row.height));
+  }
+});
+
 test('200% 字体可滚至添加及共用提示，短窗口降级仍可操作', async ({ page: p }) => {
   await create(p, '非常非常非常长的姓名甲');
   await create(p, '非常非常非常长的姓名乙', true);

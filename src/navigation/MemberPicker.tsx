@@ -398,7 +398,7 @@ function MemberList({
           >
             <Avatar id={member.avatarId} size={36} />
             <View style={[row, { flex: 1, minWidth: 0, flexWrap: 'wrap', gap: 6 }]}>
-              <Text style={{ color: 'white', fontSize: 17, flexShrink: 1 }}>{member.label}</Text>
+              <Text style={s.memberName}>{member.label}</Text>
               {memberRole(member.id) === '主用户' && (
                 <View style={[row, s.owner]}>
                   <UserRound size={13} color="#70E6D4" />
@@ -433,6 +433,14 @@ function MemberList({
 
 const s = StyleSheet.create({
   name: { fontSize: 19, fontWeight: '700', color: C.ink },
+  memberName: {
+    color: 'white',
+    fontSize: 17,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    ...(Platform.OS === 'web' && { overflowWrap: 'anywhere' }),
+  },
   badge: {
     alignSelf: 'flex-start',
     gap: 3,
