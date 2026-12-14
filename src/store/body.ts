@@ -7,27 +7,20 @@ import { remember, takePending } from './reload';
 import { Profile, Risk } from '../types';
 import { today, addDays } from '../utils/date';
 import { profileRisk, diets, goals } from '../utils/calculations';
-import { emptyFood, demoFood, FoodData } from '../food/model';
-import { emptyMetrics, MetricsData } from '../metrics/model';
-import { emptyTraining, TrainingData, getSession, recordSet, finishTraining } from '../training/model';
+import { demoFood } from '../food/model';
+import { emptyMetrics } from '../metrics/model';
+import { emptyTraining, getSession, recordSet, finishTraining } from '../training/model';
 
-export type Habit = '饮水' | '拉伸' | '睡眠';
-export type Draft = {
-  profile: Profile;
-  step: number;
-  numbers: { height: string; weight: string; age: string };
-  allergyText?: string;
-};
-type TextField = 'name' | keyof Draft['numbers'] | 'allergies';
-export type Data = {
-  profile: Profile;
-  food: FoodData;
-  training: TrainingData;
-  metrics: MetricsData;
-  habits: Record<string, Partial<Record<Habit, boolean>>>;
-  hidden: string[];
-  risk: Risk | null;
-};
+import {
+  defaultProfile,
+  draftFor,
+  emptyDemoData as blank,
+  type Data,
+  type Draft,
+  type TextField,
+} from './defaults';
+export { defaultProfile, draftFor, emptyDemoData, type Data, type Draft, type Habit } from './defaults';
+
 type State = Data & {
   members: Member[];
   activeId: string | null;
@@ -55,35 +48,6 @@ type State = Data & {
   retry: () => Promise<void>;
 };
 
-export function defaultProfile(): Profile {
-  return {
-    start: today(),
-    name: '',
-    gender: '',
-    age: 0,
-    height: 0,
-    weight: 0,
-    goal: 'maintain',
-    days: 3,
-    minutes: 35,
-    experience: '初学',
-    equipment: '徒手',
-    restrictions: [],
-    special: false,
-    diet: 'normal',
-    allergies: [],
-    skipped: [],
-  };
-}
-const blank = (profile: Profile): Data => ({
-  profile,
-  food: emptyFood,
-  training: emptyTraining,
-  metrics: emptyMetrics,
-  habits: {},
-  hidden: [],
-  risk: null,
-});
 function example(): Data {
   const d = today();
   const profile: Profile = {
@@ -125,18 +89,6 @@ function example(): Data {
     },
   };
 }
-export function draftFor(profile: Profile, step = 0): Draft {
-  return {
-    profile,
-    step,
-    numbers: {
-      age: String(profile.age || ''),
-      height: String(profile.height || ''),
-      weight: String(profile.weight || ''),
-    },
-  };
-}
-
 function migrate(old: Record<string, string>): Draft {
   const p = defaultProfile();
   p.gender = old.gender === 'male' || old.gender === 'female' ? old.gender : '';
