@@ -1,10 +1,10 @@
 # Body 当前接续卡
 
-2026-12-13 · 首次建档、轻量首页、本机家人档案与 Android 覆盖升级 · **已合入 `main` 并发布 Pre-release `v0.2.1-preview.4`** · [交接单](changes/family-20261212/HANDOFF.md) · [集成实测](changes/family-20261212/VERIFICATION.md) · [独立验收](changes/family-20261212/ACCEPTANCE.md)
+2026-12-14 · v0.3 第一包体验止血与视觉焕新（止卡、5 页保活、极简首启与无损预览、新图标与首页参考图锚定切换、全站减字与动效） · **已定稿交接，进入波次 1 实施** · [正式交接单](changes/ux-v03-20261214/HANDOFF.md)
 
-- 家人档案与轻量首页功能在 `95e99a9` 完成首次返修复核（`PASS_WITH_DEBT`，六项 P0 全部通过，无豁免，最初基线 `6dc2948e199cf1a3f6fdc17756dfd365de8ce4fa`，已审 SHA `df5944ad085b982af111a740f429e77410e46a3d`）。
-- 随后在 `bffd9f0b76a3fd684f8e2e0377857142a97b9825` 提交 8 个 Android 升级改造文件（版本号 `0.2.1` 构建号 `4`、包名与签名固定校验、构建号递增防重、「我的」页构建号显示与 README 升级指引），不含 `output/`。
-- 已在两个干净 Orca 子工作区对同一提交 `bffd9f0b76a3fd684f8e2e0377857142a97b9825` 完成双区验收并清理两临时区：`verify/body-ui` 通过 `npm ci`、`check`（87/87 单测）、Web 构建与 Chrome 105/105 回归；`verify/body-android` 通过 `npm ci`、`check`、Android/iOS 资源导出、干净工作区离线打包及从 `0.2.0`（2）与 `0.2.1-preview.3`（3）的签名/包名/构建号覆盖升级校验。
-- 已快进合入 `main`、在 `bffd9f0` 打附注标签 `v0.2.1-preview.4`、推送至公开仓库 `KCUI001/Body` 并发布 [GitHub Pre-release](https://github.com/KCUI001/Body/releases/tag/v0.2.1-preview.4)。规范安装包 `release/Body-0.2.1-preview.4-b449f09c1255.apk`（59.91 MB，SHA-256 `b449f09c12553e4aa5da58066fd758edc3e866162a330602b8704d707f19160f`）。
-- **P2**　先开的页面暂停乙后，后开的页面已显示暂停，但直接切到甲可能被拒。刷新后可以切换，数据未变。`src/navigation/MemberPicker.tsx:145` 的提示未说明可刷新后重试。
-- 当前主工作区已切回 `main`，仅保留 `output/` 未提交。真机覆盖安装升级（含 Mate 80 / 卓易通环境）、系统大字号、原生后台恢复、训练/营养规则专业审核及正式版发布仍待后续确认。Body 未列入工程总览。
+- **当前方案主控**：Antigravity（Gemini 4 Neon，`[方案] 全面体检与体验优化规划`，会话 `7964da48-decd-4c6c-ac08-7818ebf90ba3`）。
+- **最初基线**：`903a16f05f382606b08393aeabf72df6d40406bf`（`main` 已合入并发布 `v0.2.1-preview.4`，规范 APK `release/Body-0.2.1-preview.4-b449f09c1255.apk`，SHA-256 `b449f09c12553e4aa5da58066fd758edc3e866162a330602b8704d707f19160f`）。
+- **已定事项**：用户已于 2026-12-14 批复全按推荐实施：① 第一包范围波次 A0–A2 → B1–B2 → C1–C2 → D → F（预计构建号 `5` / `0.3.0-preview.5`）；② 品牌方向「薄荷底微笑波弟图标 + 参考图同款深色下拉菜单」；③ 第二包预留短练与「临时有事」中断仅记录实际完成并中断连续比较。沿用 Expo 51 + RN `Animated` + 原签名与权限封禁清单。
+- **当前工作区与写入权**：唯一集成工作区 `body-daily-v03`（`C:/Users/hjbqin2/orca/workspaces/Body/body-daily-v03`，分支 `feature/body-daily`，挂于根区 `C:/Project/agent/Body` 下）。根区 `main` 的本地 `AGENTS.md` 修改与 `output/` 保持原样不动。
+- **下一步**：① 展示 3 套薄荷底微笑波弟图标候选与 8 款手绘头像样稿供用户拍板；② 同步推进波次 1 并行子工作区 `A0 (fix/body-perf-baseline)` 与 `A1 (fix/body-render-scope)`。
+- **既有待办**：`PLAN.md` 此前登记的 P2（跨页暂停乙后旧页切甲刷新提示）已纳入本包 C2 修复；真机覆盖安装（含 Mate 80 / 卓易通）、系统大字号、原生后台恢复、专业审核及第二包功能（波次 E1–E4）延后单独推进。Body 未列入工程总览。
