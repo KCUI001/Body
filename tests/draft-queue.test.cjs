@@ -158,6 +158,117 @@ test('写失败后暂停和恢复只发布授权变更，显式重试不能借�
   assert.equal(name((await open())()), 'B');
 });
 
+async function failWrite(s, hold, edit) {
+  const gate = hold();
+  edit();
+  await gate.entered;
+  gate.fail();
+  await s().flushDraft();
+  assert.ok(s().unsaved);
+}
+
+test('草稿和暂停双失败：暂停期重试只保存暂停，恢复后显式重试才发布草稿', async () => {
+  const { open, hold, add, attempts } = device();
+  const s = await open();
+  await add(s, '甲');
+  await failWrite(s, hold, () => s().editDraftText('name', 'B'));
+  await failWrite(s, hold, () => s().patch({ paused: true }));
+  await s().retry();
+  assert.deepEqual(
+    attempts.map((a) => [name(a), a.paused]),
+    [
+      ['B', false],
+      [undefined, true],
+      [undefined, true],
+    ],
+  );
+  assert.ok(s().paused && s().unsaved);
+  assert.equal(name(s()), 'B');
+  const paused = (await open())();
+  assert.ok(paused.paused);
+  assert.equal(paused.draft, null);
+  await s().retry();
+  assert.equal(attempts.length, 3);
+  assert.equal(await s().erase(), false);
+  s().patch({ paused: false });
+  await s().flushDraft();
+  const resumed = (await open())();
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.draft, null);
+  assert.ok(s().unsaved);
+  await s().retry();
+  assert.equal(name((await open())()), 'B');
+  assert.equal(s().unsaved, false);
+});
+
+test('仅暂停失败：重试保留原有草稿，确认成功后清除错误', async () => {
+  const { open, hold, add } = device();
+  const s = await open();
+  await add(s, '甲');
+  s().editDraftText('name', '已保存');
+  await s().flushDraft();
+  await failWrite(s, hold, () => s().patch({ paused: true }));
+  await s().retry();
+  assert.ok(s().paused && !s().unsaved);
+  const saved = (await open())();
+  assert.ok(saved.paused);
+  assert.equal(name(saved), '已保存');
+});
+
+test('草稿和恢复双失败：先重试恢复，保留过敏原文和错误直至单独重试草稿', async () => {
+  const { open, hold, add } = device();
+  const s = await open();
+  await add(s, '甲');
+  await failWrite(s, hold, () => s().editDraftText('allergies', 'milk'));
+  s().patch({ paused: true });
+  await s().flushDraft();
+  await failWrite(s, hold, () => s().patch({ paused: false }));
+  assert.ok((await open())().paused);
+  await s().retry();
+  const resumed = (await open())();
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.draft, null);
+  assert.equal(s().draft.allergyText, 'milk');
+  assert.ok(s().unsaved);
+  await s().retry();
+  assert.equal(s().unsaved, false);
+  assert.equal((await open())().draft.allergyText, 'milk');
+});
+
+test('没有其他编辑时取消失败的恢复，已暂停的档案不残留未保存提示', async () => {
+  const { open, hold, add } = device();
+  const s = await open();
+  await add(s, '甲');
+  s().patch({ paused: true });
+  await s().flushDraft();
+  await failWrite(s, hold, () => s().patch({ paused: false }));
+  s().patch({ paused: true });
+  await s().flushDraft();
+  assert.ok(s().paused && !s().unsaved);
+  assert.ok((await open())().paused);
+});
+
+test('非草稿编辑失败后暂停，恢复失败又切回暂停不能丢弃原有错误', async () => {
+  const { open, hold, add } = device();
+  const s = await open();
+  await add(s, '甲');
+  await failWrite(s, hold, () => s().patch({ hidden: ['本地修改'] }));
+  await failWrite(s, hold, () => s().patch({ paused: true }));
+  await s().retry();
+  assert.deepEqual((await open())().hidden, []);
+  assert.ok(s().paused && s().unsaved);
+  await failWrite(s, hold, () => s().patch({ paused: false }));
+  s().patch({ paused: true });
+  await s().flushDraft();
+  assert.ok(s().paused && s().unsaved);
+  assert.deepEqual(s().hidden, ['本地修改']);
+  s().patch({ paused: false });
+  await s().flushDraft();
+  await s().retry();
+  assert.deepEqual((await open())().hidden, ['本地修改']);
+  assert.equal(s().unsaved, false);
+});
+
 test('同人草稿冲突不阻塞紧急停练回放，不覆盖另一写者的草稿', async () => {
   const { open, add } = device();
   const s = await open();

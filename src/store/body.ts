@@ -300,6 +300,14 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       return { ...snapshot, draft: syncProfile(prior.draft, prior.data.profile, snapshot.data.profile) };
     }
 
+    // The immutable slices share their references with the last local base
+    // until edited. A privacy-only retry may clear only a privacy-only error.
+    function hasLocalEdits(data: Data | null, draft: Draft | null) {
+      const saved = baseline?.data;
+      if (!data || !saved || draft !== baseline?.draft) return true;
+      return (Object.keys(data) as (keyof Data)[]).some((key) => data[key] !== saved[key]);
+    }
+
     function enqueue({ session, ticket, snapshot }: Write, mode: Mode = 'normal') {
       const generation = failures;
       const blocked = halted;
@@ -313,9 +321,13 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           const failed = generation !== failures || blocked;
           if (failed) {
             if (mode === 'stop') snapshot = withPriorDraft(snapshot, baseline);
-            else if (mode === 'privacy' && baseline?.data)
+            else if (mode === 'privacy' && baseline?.data) {
+              // A failed resume may be cancelled locally. Re-publishing a
+              // paused head would be treated as a remote privacy revocation.
+              if (snapshot.paused && baseline.paused && hasLocalEdits(snapshot.data, snapshot.draft))
+                return null;
               snapshot = { ...baseline, paused: snapshot.paused };
-            else return null;
+            } else return null;
           }
           return family.save(snapshot, baseline);
         })
@@ -490,11 +502,21 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         },
         retry() {
           if (!live()) return queue;
-          // Retrying an unrelated failure while a local pause is in effect
-          // must neither republish the draft nor discard it as a remote reset.
-          if (halted && get().unsaved && !(get().paused && (baseline?.paused || inFlight))) {
-            halted = false;
-            persist();
+          const state = get();
+          if (halted && state.unsaved) {
+            if (state.paused || baseline?.paused) {
+              // Until resume is confirmed, retry only the privacy transition.
+              // Keep the queue halted for edits outside the published snapshot.
+              if (!baseline?.data || inFlight || state.paused === baseline.paused) return queue;
+              halted = hasLocalEdits(personalData(state), state.draft);
+              enqueue(
+                { session, ticket: ++sequence, snapshot: { ...baseline, paused: state.paused } },
+                'privacy',
+              );
+            } else {
+              halted = false;
+              persist();
+            }
           }
           return flush();
         },

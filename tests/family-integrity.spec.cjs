@@ -320,6 +320,47 @@ for (const locks of [true, false]) {
     });
   }
 
+  test(`安全与暂停 · ${mode} · 草稿和暂停双失败后重试不发布未保存的称呼`, async ({ page, context }) => {
+    if (!locks)
+      await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await setup(page, '甲');
+    await tab(page, '我的');
+    await press(page, '编辑档案');
+    const read = async () => JSON.parse((await data(page))['@body:local:v3']);
+    const original = await read();
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      window.failedHeads = [];
+      Storage.prototype.setItem = function (k, v) {
+        if (k === '@body:local:v3') {
+          const { paused, draft } = JSON.parse(v);
+          window.failedHeads.push([paused, draft?.profile.name ?? null]);
+          if (window.failedHeads.length === 2) Storage.prototype.setItem = write;
+          throw new DOMException('Storage full', 'QuotaExceededError');
+        }
+        return write.call(this, k, v);
+      };
+    });
+    await nameField(page).fill('B');
+    await expect(button(page, '重试保存草稿')).toBeVisible();
+    await press(page, '返回');
+    const toggle = page.getByLabel('使用本机健康档案');
+    await toggle.click();
+    expect(await page.evaluate(() => window.failedHeads)).toEqual([
+      [false, 'B'],
+      [true, null],
+    ]);
+    expect(await read()).toEqual(original);
+    await press(page, '重试保存');
+    expect(await read()).toMatchObject({ paused: true, draft: null });
+    await expect(button(page, '重试保存')).toBeVisible();
+    await toggle.click();
+    expect(await read()).toMatchObject({ paused: false, draft: null });
+    await press(page, '重试保存');
+    await expect(button(page, '重试保存')).toHaveCount(0);
+    expect(await read()).toMatchObject({ paused: false, draft: { profile: { name: 'B' } } });
+  });
+
   test(`安全与暂停 · ${mode} · 首人后开页暂停，旧表单关闭，重新启用后可正常打卡`, async ({
     page,
     context,
