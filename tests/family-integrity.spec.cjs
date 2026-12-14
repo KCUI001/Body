@@ -594,3 +594,85 @@ test('新增档案输入后和打卡后立即刷新都能恢复最后一次修�
   await active(page, '新成员12345');
   await expect(water(page)).toBeChecked();
 });
+
+for (const locks of [true, false]) {
+  const mode = locks ? 'Web Locks' : '无 Web Locks';
+  for (const kind of ['首人', '改档', '新增家人']) {
+    test(`草稿文本 · ${mode} · ${kind}每个字段逐字输入后立即刷新`, async ({ page, context }) => {
+      if (!locks)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+      if (kind === '首人') {
+        await page.goto('/');
+        await press(page, '开始建档');
+      } else {
+        await setup(page, '甲');
+        if (kind === '新增家人') await begin(page);
+        else {
+          await tab(page, '我的');
+          await press(page, '编辑档案');
+        }
+      }
+      if (kind !== '改档') await press(page, '同意并继续');
+      for (const [label, value] of [
+        ['称呼', '12345'],
+        ['年龄', '031'],
+        ['身高', '170.0'],
+        ['体重', '62.5'],
+        ['过敏和忌口', 'milk, egg;'],
+      ]) {
+        if (label === '过敏和忌口') {
+          for (let i = 0; i < 4; i++) await press(page, '下一步');
+        }
+        const input = page.getByLabel(label, { exact: true });
+        await input.fill('');
+        await input.pressSequentially(value);
+        await page.reload();
+        if (kind === '首人') await press(page, '继续填写');
+        if (kind === '改档') {
+          await tab(page, '我的');
+          await press(page, '继续填写档案');
+        }
+        await expect(input).toHaveValue(value);
+        expect(await page.evaluate(() => sessionStorage.getItem('@body:handover'))).toBeNull();
+      }
+    });
+  }
+
+  test(`草稿文本 · ${mode} · 冲突的改档不能覆盖另一页或借刷新回放`, async ({ page, context }) => {
+    if (!locks)
+      await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await setup(page, '甲');
+    const other = await context.newPage();
+    await other.goto('/');
+    for (const p of [page, other]) {
+      await tab(p, '我的');
+      await press(p, '编辑档案');
+    }
+    await nameField(page).fill('已保存');
+    await nameField(other).fill('冲突');
+    await expect(button(other, '重试保存草稿')).toBeVisible();
+    await expect(nameField(other)).toHaveValue('冲突');
+    await other.reload();
+    await tab(other, '我的');
+    await press(other, '继续填写档案');
+    await expect(nameField(other)).toHaveValue('已保存');
+    expect(await other.evaluate(() => sessionStorage.getItem('@body:handover'))).toBeNull();
+  });
+}
+
+test('sessionStorage 不可用时首人草稿仍在输入事件内保存', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new DOMException('Unavailable', 'SecurityError');
+      },
+    }),
+  );
+  await page.goto('/');
+  await press(page, '开始建档');
+  await press(page, '同意并继续');
+  await nameField(page).pressSequentially('12345');
+  await page.reload();
+  await press(page, '继续填写');
+  await expect(nameField(page)).toHaveValue('12345');
+});

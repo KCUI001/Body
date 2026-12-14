@@ -79,6 +79,20 @@ export default function SetupScreen({
   const hasDraft = useBody((s) => !!s.draft);
   const demo = useBody((s) => s.demo);
   const patch = useBody((s) => s.patch);
+  const editDraftText = useBody((s) => s.editDraftText);
+  const flushDraft = useBody((s) => s.flushDraft);
+  // Hardware back and navigation dismissal can bypass the visible back button.
+  React.useLayoutEffect(
+    () => () => {
+      void flushDraft();
+    },
+    [flushDraft],
+  );
+  function leave() {
+    if (useBody.getState().switching) return;
+    void flushDraft();
+    close();
+  }
   const activate = useBody((s) => s.activate);
   const legacy = useBody((s) => s.legacy);
   const unsaved = useBody((s) => s.unsaved);
@@ -100,18 +114,24 @@ export default function SetupScreen({
     const state = useBody.getState();
     return state.draft ?? draftFor(creating ? empty : state.profile);
   }
-  const [allergy, setAllergy] = useState(() => p.allergies.join('、'));
+  const allergy = useBody((s) => s.draft?.allergyText) ?? p.allergies.join('、');
+  const text = (field: Parameters<typeof editDraftText>[0], raw: string) => {
+    setError('');
+    editDraftText(field, raw);
+  };
   const update = (delta: Partial<Draft>) => {
     setError('');
     patch({ draft: { ...currentDraft(), ...delta } });
   };
   const edit = (delta: Partial<Profile>) => update({ profile: { ...currentDraft().profile, ...delta } });
   const move = (newStep: number) => {
+    void flushDraft();
     update({ step: newStep });
     pane.current?.scrollTo({ y: 0, animated: false });
   };
-  function next(skip = false) {
+  async function next(skip = false) {
     if (useBody.getState().switching || needsSave) return;
+    void flushDraft();
     const { step, profile: p, numbers } = currentDraft();
     let nextP = { ...p, skipped: p.skipped.filter((i) => i !== step) };
     if (step === 0) {
@@ -151,7 +171,10 @@ export default function SetupScreen({
     if (finishing.current) return;
     finishing.current = true;
     const before = useBody.getState();
-    activate(nextP);
+    if (!(await activate(nextP)) || before.sessionKey !== useBody.getState().sessionKey) {
+      finishing.current = false;
+      return;
+    }
     // Activation can retain restrictions from recovery records or replace the demo entirely.
     finish(profileReceipt(before, useBody.getState(), today()));
   }
@@ -165,7 +188,7 @@ export default function SetupScreen({
         >
           <View style={{ width: '100%', maxWidth: 610, gap: 20 }}>
             <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
-              <Tap onPress={close} style={{ ...row, minHeight: 44, gap: 5 }}>
+              <Tap onPress={leave} style={{ ...row, minHeight: 44, gap: 5 }}>
                 <ArrowLeft size={20} color={C.ink} />
                 <Text style={{ fontSize: 16, color: C.ink }}>返回</Text>
               </Tap>
@@ -202,7 +225,7 @@ export default function SetupScreen({
                     pane.current?.scrollTo({ y: 0, animated: false });
                   }}
                 />
-                {adding && <Button label="取消" variant="soft" onPress={close} />}
+                {adding && <Button label="取消" variant="soft" onPress={leave} />}
               </Card>
             ) : (
               <Card style={stacked && { padding: 16 }}>
@@ -252,7 +275,8 @@ export default function SetupScreen({
                         accessibilityLabel="称呼"
                         placeholder="选填"
                         placeholderTextColor={C.muted}
-                        onChangeText={(name) => edit({ name })}
+                        onChangeText={(name) => text('name', name)}
+                        onBlur={flushDraft}
                       />
                     </View>
                     <View style={[row, { gap: 10, flexWrap: 'wrap' }]}>
@@ -275,9 +299,8 @@ export default function SetupScreen({
                           maxLength={6}
                           accessibilityLabel={labels[field]}
                           keyboardType={field === 'age' ? 'number-pad' : 'decimal-pad'}
-                          onChangeText={(v) =>
-                            update({ numbers: { ...currentDraft().numbers, [field]: v.trim() } })
-                          }
+                          onChangeText={(v) => text(field, v)}
+                          onBlur={flushDraft}
                         />
                         <Hint style={{ minWidth: 26 }}>{range[field][2]}</Hint>
                       </View>
@@ -379,10 +402,8 @@ export default function SetupScreen({
                       maxLength={120}
                       placeholder="如花生、牛奶"
                       placeholderTextColor={C.muted}
-                      onChangeText={(x) => {
-                        setAllergy(x);
-                        edit({ allergies: x.split(/[、,，；;\s]+/).filter(Boolean) });
-                      }}
+                      onChangeText={(x) => text('allergies', x)}
+                      onBlur={flushDraft}
                     />
                     <Hint>用顿号分隔。食物库可能漏掉过敏原，请核对配料表。</Hint>
                   </>
@@ -407,7 +428,7 @@ export default function SetupScreen({
                 </View>
                 {adding && (
                   <View style={{ alignItems: 'center' }}>
-                    <Link label="取消" onPress={close} />
+                    <Link label="取消" onPress={leave} />
                   </View>
                 )}
               </Card>

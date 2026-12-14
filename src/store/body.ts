@@ -16,7 +16,9 @@ export type Draft = {
   profile: Profile;
   step: number;
   numbers: { height: string; weight: string; age: string };
+  allergyText?: string;
 };
+type TextField = 'name' | keyof Draft['numbers'] | 'allergies';
 export type Data = {
   profile: Profile;
   food: FoodData;
@@ -45,8 +47,10 @@ type State = Data & {
   paused: boolean;
   hydrate: () => Promise<void>;
   patch: (delta: Partial<Data & { draft: Draft | null; paused: boolean }>) => void;
+  editDraftText: (field: TextField, raw: string) => void;
+  flushDraft: () => Promise<void>;
   stop: (risk: Risk, changes?: Partial<Pick<Data, 'metrics' | 'profile' | 'training'>>) => void;
-  activate: (p: Profile) => void;
+  activate: (p: Profile) => Promise<boolean>;
   erase: () => Promise<boolean>;
   retry: () => Promise<void>;
 };
@@ -154,11 +158,40 @@ export function personalData(s: State): Data {
   return { profile, food, training, metrics, habits, hidden, risk };
 }
 
-export function createBodyStore(storage: Storage) {
+// An unfinished profile edit must not undo later recovery or weight entries.
+function syncProfile(draft: Draft | null, before: Profile, after: Profile) {
+  if (!draft || before === after) return draft;
+  const { weight, restrictions } = after;
+  const weightChanged = weight !== before.weight;
+  return {
+    ...draft,
+    profile: {
+      ...draft.profile,
+      ...(weightChanged ? { weight } : {}),
+      restrictions: [
+        ...new Set([
+          ...draft.profile.restrictions.filter(
+            (a) => !before.restrictions.includes(a) || restrictions.includes(a),
+          ),
+          ...restrictions,
+        ]),
+      ],
+    },
+    numbers: weightChanged ? { ...draft.numbers, weight: String(weight) } : draft.numbers,
+  };
+}
+
+export function createBodyStore(storage: Storage, { coalesceInFlight = true } = {}) {
+  const coalesce = typeof document === 'undefined' && coalesceInFlight;
   const family = createFamilyStore(storage);
   let queue = Promise.resolve();
   let baseline: Snapshot | null = null;
   let inFlight: Snapshot | null = null;
+  type Write = { snapshot: Snapshot; ticket: number; session: number };
+  let pendingText: Write | null = null;
+  let failures = 0;
+  let halted = false;
+  let needsConsent = false;
   let sequence = 0;
   let newId = firstId;
 
@@ -184,11 +217,11 @@ export function createBodyStore(storage: Storage) {
           if (next.member?.id !== target.id || next.member.order !== (previous.member?.order || 1)) return;
           observed = next.revision;
           if (next.paused !== previous.paused || next.privacyRevision !== target.privacyRevision) {
-            if (!state.switching) {
+            if (state.ready) {
               // Immediately unmount open forms and revoke callbacks. Read
               // the complete snapshot, not the header with empty shards.
               const sessionKey = state.sessionKey + 1;
-              inFlight = null;
+              invalidateWrites();
               set({ sessionKey, paused: true, switching: true, ready: false });
               queue = queue
                 .then(() => family.refreshCurrent())
@@ -246,7 +279,7 @@ export function createBodyStore(storage: Storage) {
       });
     }
 
-    function reflect({ data, draft, paused }: Snapshot) {
+    function reflect({ data, draft, paused }: Snapshot, newSession?: number) {
       if (!data) return;
       const { members, activeId } = get();
       set({
@@ -257,34 +290,100 @@ export function createBodyStore(storage: Storage) {
         blocked: !!data.risk || profileRisk(data.profile),
         unsaved: false,
         legacy: false,
+        ...(newSession !== undefined && {
+          sessionKey: newSession,
+          ...actions(newSession),
+          ready: true,
+          switching: false,
+        }),
       });
     }
 
     function resetPrivacy(saved: Snapshot, sessionKey: number) {
       baseline = saved;
-      inFlight = null;
-      reflect(saved);
-      set({ sessionKey, ...actions(sessionKey), ready: true, switching: false });
+      invalidateWrites();
+      reflect(saved, sessionKey);
     }
 
-    function persist() {
-      const state = get();
+    function invalidateWrites() {
+      pendingText = inFlight = null;
+      halted = false;
+      sequence++;
+    }
+
+    function flush() {
+      const write = pendingText;
+      pendingText = null;
+      if (write && write.session === get().sessionKey && !halted && !get().paused) enqueue(write);
+      return queue;
+    }
+
+    type Mode = 'normal' | 'text' | 'stop' | 'privacy';
+    function persist(mode: Mode = 'normal', state = get()) {
       if (state.demo && !state.draft) return;
       const snapshot = {
         data: state.demo ? null : personalData(state),
         draft: state.draft,
         paused: state.paused,
       };
-      const ticket = ++sequence;
-      inFlight = snapshot;
+      const write = { session: state.sessionKey, ticket: ++sequence, snapshot };
+      if (halted && mode !== 'stop' && mode !== 'privacy') return;
+      if (coalesce && mode === 'text' && inFlight) {
+        pendingText = write;
+        return;
+      }
+      // Ordinary immediate writes (including a step change) already capture
+      // all edits. A stop publishes protection first, then the latest text.
+      if (mode === 'stop' && pendingText) {
+        enqueue({ ...write, snapshot: withPriorDraft(snapshot, inFlight) }, mode);
+        pendingText = { ...write, ticket: ++sequence };
+      } else {
+        pendingText = null;
+        enqueue(write, mode);
+      }
+    }
+
+    function withPriorDraft(snapshot: Snapshot, prior: Snapshot | null) {
+      if (!prior?.data || !snapshot.data) return snapshot;
+      return { ...snapshot, draft: syncProfile(prior.draft, prior.data.profile, snapshot.data.profile) };
+    }
+
+    function enqueue({ session, ticket, snapshot }: Write, mode: Mode = 'normal') {
+      const generation = failures;
+      const blocked = halted;
+      const queued = snapshot;
+      inFlight = queued;
       queue = queue
-        .then(() => (get().sessionKey === state.sessionKey ? family.save(snapshot, baseline) : null))
+        .then(() => {
+          if (get().sessionKey !== session) return null;
+          // A failed predecessor invalidates even text already forced into
+          // the queue. Never let an automatic follow-up act as a retry.
+          const failed = generation !== failures || blocked;
+          if (failed) {
+            if (mode === 'stop') snapshot = withPriorDraft(snapshot, baseline);
+            else if (mode === 'privacy' && baseline?.data)
+              snapshot = { ...baseline, paused: snapshot.paused };
+            else return null;
+          }
+          return family.save(snapshot, baseline);
+        })
         .then((saved) => {
-          if (!saved || get().sessionKey !== state.sessionKey) return;
+          if (get().sessionKey !== session) return;
+          if (!saved) {
+            if (queued === inFlight) inFlight = null;
+            return;
+          }
           // Queued snapshots were made from our local edits. Keep that base
           // until the last one has been rebased, then reflect the saved data.
-          baseline = ticket === sequence ? saved : snapshot;
-          if (ticket !== sequence) return;
+          const last = ticket === sequence && generation === failures && !blocked;
+          baseline = last ? saved : snapshot;
+          if (!last) {
+            if (queued === inFlight) {
+              inFlight = null;
+              flush();
+            }
+            return;
+          }
           inFlight = null;
           if (saved !== snapshot && saved.data) {
             reflect(saved);
@@ -293,12 +392,15 @@ export function createBodyStore(storage: Storage) {
           }
         })
         .catch((error) => {
-          if (get().sessionKey !== state.sessionKey) return;
+          if (get().sessionKey !== session) return;
           if (error instanceof PrivacyChanged) {
-            resetPrivacy(error.saved, state.sessionKey + 1);
+            resetPrivacy(error.saved, session + 1);
             return;
           }
-          if (ticket === sequence) inFlight = null;
+          failures++;
+          halted = true;
+          pendingText = null;
+          if (queued === inFlight) inFlight = null;
           set({ unsaved: true });
         });
     }
@@ -310,6 +412,8 @@ export function createBodyStore(storage: Storage) {
       ready = true,
     ) {
       const data = saved?.data;
+      invalidateWrites();
+      needsConsent = !!previous;
       baseline = saved;
       const draft = saved?.draft ?? (previous ? migrate(JSON.parse(previous)) : null);
       newId = family.pendingId() ?? firstId;
@@ -327,6 +431,7 @@ export function createBodyStore(storage: Storage) {
         activeId,
         adding,
         sessionKey,
+        switching: !ready,
         ...actions(sessionKey),
       });
     }
@@ -337,25 +442,76 @@ export function createBodyStore(storage: Storage) {
       session: number,
     ): Pick<
       State,
-      'patch' | 'activate' | 'retry' | 'erase' | 'stop' | 'beginMember' | 'cancelMember' | 'switchMember'
+      | 'patch'
+      | 'editDraftText'
+      | 'flushDraft'
+      | 'activate'
+      | 'retry'
+      | 'erase'
+      | 'stop'
+      | 'beginMember'
+      | 'cancelMember'
+      | 'switchMember'
     > {
-      const live = () => get().sessionKey === session && loaded() && !get().failed && !get().switching;
+      const current = () => get().sessionKey === session && get().patch === patch;
+      const live = () => current() && loaded() && !get().failed && !get().switching;
+      function freeze() {
+        const drained = flush();
+        set({ switching: true });
+        return drained;
+      }
       async function change(task: () => Promise<Context>, discardDraft = false) {
         if (!live()) return false;
-        set({ switching: true });
         try {
-          await queue;
-          if (session !== get().sessionKey) return false;
+          await freeze();
+          if (!current()) return false;
           // An explicit discard can release the new-member form even when
           // storage is full. Never grant this exception for a saved member.
           if (get().unsaved && !(discardDraft && get().adding && family.pendingId())) return false;
-          restore(await exclusive(task), session + 1);
+          const context = await exclusive(async () => (current() ? task() : null));
+          if (!context || !current()) return false;
+          restore(context, session + 1);
           return true;
         } catch {
           return false;
         } finally {
-          set({ switching: false });
+          if (current()) set({ switching: false });
         }
+      }
+      function patch(delta: Parameters<State['patch']>[0], mode: Mode = 'normal') {
+        if (!live()) return;
+        const state = get();
+        if (state.paused && (delta.paused !== false || Object.keys(delta).length !== 1)) return;
+        if (state.adding && state.draft && !baseline) return;
+        if (delta.paused && pendingText) {
+          pendingText = null;
+          delta = { ...delta, draft: inFlight ? inFlight.draft : (baseline?.draft ?? null) };
+        }
+        if (delta.profile && state.draft && !state.demo) {
+          delta = { ...delta, draft: syncProfile(delta.draft ?? state.draft, state.profile, delta.profile) };
+        }
+        const next = { ...state, ...delta };
+        const members =
+          !state.demo && delta.profile && state.profile.name !== delta.profile.name
+            ? state.members.map((m) => (m.id === state.activeId ? { ...m, name: next.profile.name } : m))
+            : state.members;
+        // Keep the new-member form closed until its first publication settles.
+        const starting = state.adding && !state.draft && !!delta.draft;
+        if (delta.draft) needsConsent = false;
+        // Register the write before synchronous subscribers can initiate a
+        // transition. Storage itself always starts in a queue microtask.
+        if (!state.demo || delta.draft) persist(next.paused !== state.paused ? 'privacy' : mode, next);
+        if (starting)
+          queue = queue.then(() => {
+            if (current()) set({ ready: true });
+          });
+        set({
+          ...delta,
+          members,
+          blocked: !!next.risk || profileRisk(next.profile),
+          ...(starting && { ready: false }),
+          ...(next.paused !== state.paused && actions(session)),
+        });
       }
       return {
         beginMember() {
@@ -379,65 +535,65 @@ export function createBodyStore(storage: Storage) {
           return change(family.remove);
         },
         retry() {
-          if (live() && get().unsaved) persist();
-          return queue;
-        },
-        patch(delta) {
-          if (!live()) return;
-          // An unfinished profile edit must not undo later recovery or weight entries.
-          const state = get();
-          if (state.paused && (delta.paused !== false || Object.keys(delta).length !== 1)) return;
-          if (delta.profile && state.draft && !state.demo) {
-            const { weight, restrictions } = delta.profile;
-            const weightChanged = weight !== state.profile.weight;
-            const draft = state.draft;
-            delta.draft = {
-              ...draft,
-              profile: {
-                ...draft.profile,
-                ...(weightChanged ? { weight } : {}),
-                restrictions: [
-                  ...new Set([
-                    ...draft.profile.restrictions.filter(
-                      (a) => !state.profile.restrictions.includes(a) || restrictions.includes(a),
-                    ),
-                    ...restrictions,
-                  ]),
-                ],
-              },
-              numbers: weightChanged ? { ...draft.numbers, weight: String(weight) } : draft.numbers,
-            };
+          if (!live()) return queue;
+          // Retrying an unrelated failure while a local pause is in effect
+          // must neither republish the draft nor discard it as a remote reset.
+          if (halted && get().unsaved && !(get().paused && (baseline?.paused || inFlight))) {
+            halted = false;
+            persist();
           }
-          const next = { ...state, ...delta };
-          const members =
-            !state.demo && delta.profile && state.profile.name !== delta.profile.name
-              ? state.members.map((m) => (m.id === state.activeId ? { ...m, name: next.profile.name } : m))
-              : state.members;
-          // Don't expose editable fields while the initial consent write is
-          // waiting for its lock. An immediate reload after typing would lose
-          // edits still queued behind it. On failure show the draft and retry.
-          const starting = state.adding && !state.draft && !!delta.draft;
-          set({
-            ...delta,
-            members,
-            blocked: !!next.risk || profileRisk(next.profile),
-            ...(starting && { ready: false }),
-          });
-          if (!state.demo || delta.draft) persist();
-          if (starting) queue = queue.then(() => set({ ready: true }));
+          return flush();
+        },
+        patch,
+        flushDraft() {
+          return live() ? flush() : queue;
+        },
+        editDraftText(field, raw) {
+          const state = get();
+          if (
+            !live() ||
+            !state.ready ||
+            state.paused ||
+            needsConsent ||
+            (state.demo && !state.draft) ||
+            (state.adding && !baseline)
+          )
+            return;
+          const draft = state.draft ?? draftFor(state.profile);
+          let edit: Draft;
+          if (field === 'name') {
+            edit = { ...draft, profile: { ...draft.profile, name: raw } };
+          } else if (field === 'allergies') {
+            const allergies = raw.split(/[、,，；;\s]+/).filter(Boolean);
+            edit = { ...draft, allergyText: raw, profile: { ...draft.profile, allergies } };
+          } else {
+            edit = { ...draft, numbers: { ...draft.numbers, [field]: raw.trim() } };
+          }
+          patch({ draft: edit }, 'text');
         },
         stop(risk, changes = {}) {
           if (!live()) return;
           // A warning and its supporting details must succeed or fail together.
           const state = get();
-          state.patch({
-            ...changes,
-            risk: state.risk === 'urgent' ? 'urgent' : risk,
-            training: stopActive({ ...state, ...changes }),
-          });
+          patch(
+            {
+              ...changes,
+              risk: state.risk === 'urgent' ? 'urgent' : risk,
+              training: stopActive({ ...state, ...changes }),
+            },
+            'stop',
+          );
         },
-        activate(profile) {
-          if (!live() || get().paused) return;
+        async activate(profile) {
+          if (!live() || get().paused || halted) return false;
+          if (inFlight) {
+            await freeze();
+            if (!current()) return false;
+            if (get().unsaved || get().paused) {
+              set({ switching: false });
+              return false;
+            }
+          }
           const s = get(),
             d = today();
           const base = s.demo ? blank({ ...profile, start: d }) : { ...personalData(s), profile };
@@ -460,7 +616,8 @@ export function createBodyStore(storage: Storage) {
           const members = s.demo
             ? [...s.members, member]
             : s.members.map((m) => (m.id === activeId ? member : m));
-          set({
+          const next = {
+            ...s,
             ...base,
             blocked: !!base.risk || profileRisk(profile),
             demo: false,
@@ -470,8 +627,12 @@ export function createBodyStore(storage: Storage) {
             activeId,
             paused: false,
             draft: null,
-          });
-          persist();
+            switching: false,
+            ...actions(session),
+          };
+          persist('normal', next);
+          set(next);
+          return true;
         },
       };
     }
@@ -517,3 +678,15 @@ export function createBodyStore(storage: Storage) {
 }
 
 export const useBody = createBodyStore(AsyncStorage);
+
+// Only the production native singleton owns the application lifecycle listener.
+if (
+  typeof document === 'undefined' &&
+  typeof navigator !== 'undefined' &&
+  navigator.product === 'ReactNative'
+) {
+  const { AppState } = require('react-native') as typeof import('react-native');
+  AppState.addEventListener('change', (state) => {
+    if (state === 'inactive' || state === 'background') void useBody.getState().flushDraft();
+  });
+}
