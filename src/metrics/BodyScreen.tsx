@@ -72,7 +72,9 @@ function MeasurementEditor({
   saved: (day: string, metric: Metric) => void;
 }) {
   const motion = useDialog(close);
-  const { metrics, profile, patch } = useBody();
+  const metrics = useBody((s) => s.metrics);
+  const profile = useBody((s) => s.profile);
+  const patch = useBody((s) => s.patch);
   const { width, fontScale } = useWindowDimensions();
   const stackFields = Math.min(width - 68, 400) < 200 * fontScale;
   const now = today();
@@ -174,7 +176,11 @@ function MeasurementEditor({
 
 function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void }) {
   const motion = useDialog(close);
-  const { metrics, profile, patch, stop, risk } = useBody();
+  const metrics = useBody((s) => s.metrics);
+  const profile = useBody((s) => s.profile);
+  const patch = useBody((s) => s.patch);
+  const stop = useBody((s) => s.stop);
+  const risk = useBody((s) => s.risk);
   const [part, setPart] = useState(initial);
   const [severity, setSeverity] = useState<Severity>();
   const [phase, setPhase] = useState<Phase>();
@@ -267,7 +273,8 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
 }
 
 function Recovery() {
-  const { profile, metrics } = useBody();
+  const profile = useBody((s) => s.profile);
+  const metrics = useBody((s) => s.metrics);
   const [editing, setEditing] = useState<Area | 'new'>();
   const parts = areas.filter(
     (a) => profile.restrictions.includes(a) || metrics.recovery?.[a]?.phase === '已恢复',
@@ -305,7 +312,9 @@ function Recovery() {
 }
 
 function WeightReview({ earlier, latest, weight }: { earlier: string; latest: string; weight: number }) {
-  const { profile, blocked, paused } = useBody();
+  const profile = useBody((s) => s.profile);
+  const blocked = useBody((s) => s.blocked);
+  const paused = useBody((s) => s.paused);
   const [open, setOpen] = useState(false);
   if (blocked || paused) return null;
   const workout = targetsFor(profile, false);
@@ -347,7 +356,8 @@ function WeightReview({ earlier, latest, weight }: { earlier: string; latest: st
 }
 
 export default function BodyScreen({ onEditProfile }: { onEditProfile: () => void }) {
-  const { metrics, profile } = useBody();
+  const metrics = useBody((s) => s.metrics);
+  const profile = useBody((s) => s.profile);
   const [metric, setMetric] = useState<Metric>('weight');
   const [days, setDays] = useState(28);
   const [day, setDay] = useState<string>();

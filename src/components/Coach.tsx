@@ -13,7 +13,9 @@ import { today, dateLabel } from '../utils/date';
 import { Button, C, Card, Title, Hint, Link, Tap, between, row, fieldStyle } from '../ui';
 
 export function StopNotice({ setup }: { setup: () => void }) {
-  const { profile, risk, patch } = useBody();
+  const profile = useBody((s) => s.profile);
+  const risk = useBody((s) => s.risk);
+  const patch = useBody((s) => s.patch);
   const [confirm, set] = useState(false);
   return (
     <Card>
@@ -49,7 +51,8 @@ type Portion = Extract<Action, { kind: 'portion' }> & { date: string };
 
 export default function Coach(props: Props) {
   const [portion, select] = useState<Portion>();
-  const { blocked, paused } = useBody();
+  const blocked = useBody((s) => s.blocked);
+  const paused = useBody((s) => s.paused);
   if (paused) return null;
   if (portion && !blocked && props.date === portion.date && portion.date <= today())
     return (
@@ -79,7 +82,11 @@ function Conversation({
     // Keep the meal and backfill date visible behind the confirmation sheet.
     eat(portion.meal);
   });
-  const { profile, training, food, blocked, demo } = useBody();
+  const profile = useBody((s) => s.profile);
+  const training = useBody((s) => s.training);
+  const food = useBody((s) => s.food);
+  const blocked = useBody((s) => s.blocked);
+  const demo = useBody((s) => s.demo);
   const { width } = useWindowDimensions();
   const now = today();
   const context = React.useMemo(

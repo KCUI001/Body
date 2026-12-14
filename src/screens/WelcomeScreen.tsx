@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Brand } from '../components/Brand';
 import { useBody } from '../store/body';
-import { Button, C, Hint } from '../ui';
+import { FigureStyle, Button, C, Hint } from '../ui';
 import { steps } from '../utils/calculations';
 
 function MorningTrack() {
@@ -21,7 +21,10 @@ function MorningTrack() {
 }
 
 export default function WelcomeScreen({ start, preview }: { start: () => void; preview: () => void }) {
-  const { draft, legacy, unsaved } = useBody();
+  React.useContext(FigureStyle);
+  const draftStep = useBody((s) => s.draft?.step);
+  const legacy = useBody((s) => s.legacy);
+  const unsaved = useBody((s) => s.unsaved);
   const { width } = useWindowDimensions();
   return (
     <SafeAreaView style={s.screen}>
@@ -31,13 +34,13 @@ export default function WelcomeScreen({ start, preview }: { start: () => void; p
           <View style={s.intro}>
             <MorningTrack />
             <Text accessibilityRole="header" style={[s.title, { fontSize: width < 360 ? 29 : 34 }]}>
-              {draft || legacy ? '欢迎回来' : '你好，我是波弟'}
+              {draftStep !== undefined || legacy ? '欢迎回来' : '你好，我是波弟'}
             </Text>
             <Hint style={s.description}>
               {legacy
                 ? '找到旧版档案，点「继续填写」可核对并沿用。'
-                : draft
-                  ? '上次填到「' + steps[draft.step] + '」，从这里接着来。'
+                : draftStep !== undefined
+                  ? '上次填到「' + steps[draftStep] + '」，从这里接着来。'
                   : '今天练什么，吃多少？\n五步建档，一起安排运动和饮食。'}
             </Hint>
           </View>
@@ -45,7 +48,7 @@ export default function WelcomeScreen({ start, preview }: { start: () => void; p
             {unsaved && <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>}
             <Hint style={{ textAlign: 'center' }}>无需注册，档案仅保存在本机</Hint>
             <Button
-              label={draft || legacy ? '继续填写' : '开始建档'}
+              label={draftStep !== undefined || legacy ? '继续填写' : '开始建档'}
               onPress={start}
               style={{ minHeight: 54 }}
             />

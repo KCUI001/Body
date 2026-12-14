@@ -15,11 +15,14 @@ export default function FirstSetup({
   back: () => void;
   finish: (result: ProfileReceipt | null) => void;
 }) {
-  const { adding, draft, cancelMember, switching } = useBody();
+  const adding = useBody((s) => s.adding);
+  const hasDraft = useBody((s) => !!s.draft);
+  const cancelMember = useBody((s) => s.cancelMember);
+  const switching = useBody((s) => s.switching);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState(false);
   async function leave() {
-    if (!(await cancelMember({ discardUnsaved: confirm && !!draft }))) {
+    if (!(await cancelMember({ discardUnsaved: confirm && hasDraft }))) {
       setConfirm(true);
       setError(true);
     }
@@ -27,29 +30,33 @@ export default function FirstSetup({
   function close() {
     if (switching || confirm) return;
     if (!adding) back();
-    else if (draft) setConfirm(true);
+    else if (hasDraft) setConfirm(true);
     else void leave();
   }
+  const latestClose = React.useRef(close);
+  React.useLayoutEffect(() => {
+    latestClose.current = close;
+  });
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      close();
+      latestClose.current();
       return true;
     });
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) close();
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) latestClose.current();
     };
     if (Platform.OS === 'web') document.addEventListener('keydown', escape);
     return () => {
       back.remove();
       if (Platform.OS === 'web') document.removeEventListener('keydown', escape);
     };
-  });
+  }, []);
   return (
     <>
       <SetupScreen adding={adding} close={close} finish={finish} />
       {confirm && (
         <DiscardDraft
-          hasDraft={!!draft}
+          hasDraft={hasDraft}
           error={error}
           close={() => {
             setConfirm(false);

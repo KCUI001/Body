@@ -23,7 +23,9 @@ const fields = [
 ] as const;
 
 export function PortionSheet({ date, selection, close, saved }: Props) {
-  const { food, profile, patch } = useBody();
+  const food = useBody((s) => s.food);
+  const profile = useBody((s) => s.profile);
+  const patch = useBody((s) => s.patch);
   const motion = useDialog(close);
   const [showSource, setShowSource] = useState(false);
   const { meal, item, index } = selection;

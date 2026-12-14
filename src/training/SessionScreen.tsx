@@ -32,7 +32,10 @@ function target(x: Exercise) {
 }
 
 export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props) {
-  const { profile, training, patch, blocked } = useBody();
+  const profile = useBody((s) => s.profile);
+  const training = useBody((s) => s.training);
+  const patch = useBody((s) => s.patch);
+  const blocked = useBody((s) => s.blocked);
   const [ending, setEnding] = useState(false);
   const [planOpen, setPlanOpen] = useState(() => date !== today());
   const session = getSession(profile, training, date);
@@ -310,7 +313,7 @@ function SetEditor({
                 accessibilityLabel={x.unit === '次' ? '实际次数' : '实际秒数'}
                 value={reps}
                 onChangeText={setReps}
-                style={s.value}
+                style={[figures, s.value]}
                 selectTextOnFocus
                 keyboardType="number-pad"
               />
@@ -322,7 +325,7 @@ function SetEditor({
                   accessibilityLabel="总负重（kg）"
                   value={kg}
                   onChangeText={setKg}
-                  style={s.value}
+                  style={[figures, s.value]}
                   selectTextOnFocus
                   keyboardType="decimal-pad"
                 />
@@ -413,7 +416,11 @@ function Feedback({
 }
 
 function PainForm({ date }: { date: string }) {
-  const { training, profile, metrics, patch, stop } = useBody();
+  const training = useBody((s) => s.training);
+  const profile = useBody((s) => s.profile);
+  const metrics = useBody((s) => s.metrics);
+  const patch = useBody((s) => s.patch);
+  const stop = useBody((s) => s.stop);
   const [area, setArea] = useState<Area>();
   const submit = (level: Pain['level']) => {
     if (!area) return;
@@ -489,7 +496,7 @@ const s = StyleSheet.create({
   track: { backgroundColor: C.line, borderRadius: 4, overflow: 'hidden' },
   entry: { borderTopWidth: 1, borderColor: C.line, gap: 10, paddingTop: 12 },
   field: { flex: 1, gap: 6 },
-  value: { ...fieldStyle, ...figures, fontSize: 22 },
+  value: { ...fieldStyle, fontSize: 22, lineHeight: 30 },
   option: {
     flexGrow: 1,
     minWidth: 54,

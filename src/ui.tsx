@@ -27,7 +27,18 @@ export const C = {
 };
 export const row: ViewStyle = { flexDirection: 'row', alignItems: 'center' };
 export const between: ViewStyle = { ...row, justifyContent: 'space-between' };
-export const figures: TextStyle = { color: C.ink, fontFamily: 'Manrope', fontVariant: ['tabular-nums'] };
+// Brand and FoodScreen also read this live binding. Replace the style object
+// once the font loads so native style diffing can still see the previous value.
+export let figures: TextStyle = {
+  color: C.ink,
+  fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  fontVariant: ['tabular-nums'],
+};
+export const FigureStyle = React.createContext(figures);
+export function enableManrope() {
+  if (figures.fontFamily !== 'Manrope') figures = { ...figures, fontFamily: 'Manrope' };
+  return figures;
+}
 export const fieldStyle: TextStyle = {
   minWidth: 0,
   paddingHorizontal: 14,

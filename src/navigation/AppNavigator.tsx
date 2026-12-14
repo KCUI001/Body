@@ -30,7 +30,7 @@ import { OriginPage } from '../components/OriginPage';
 import { Brand } from '../components/Brand';
 import Coach, { StopNotice } from '../components/Coach';
 import { useBody } from '../store/body';
-import { Title, Hint, Button, Link, Card, Tap, C, between, row } from '../ui';
+import { FigureStyle, Title, Hint, Button, Link, Card, Tap, C, between, row } from '../ui';
 import { dateLabel, today } from '../utils/date';
 import { targetsFor } from '../utils/calculations';
 import { warnings } from '../utils/safety';
@@ -113,6 +113,16 @@ function Nav({
   );
 }
 
+function FoodPage(props: Omit<React.ComponentProps<typeof FoodScreen>, 'rest' | 'targets'>) {
+  const profile = useBody((s) => s.profile);
+  const training = useBody((s) => s.training);
+  const rest = React.useMemo(
+    () => getSession(profile, training, props.date).rest,
+    [profile, training, props.date],
+  );
+  return <FoodScreen {...props} rest={rest} targets={targetsFor(profile, rest)} />;
+}
+
 function Main({
   route,
   navigation,
@@ -124,10 +134,18 @@ function Main({
   receipt: ProfileReceipt | null;
   dismissReceipt: () => void;
 }) {
+  React.useContext(FigureStyle);
   const { active } = React.useContext(Motion);
   const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
-  const { profile, training, blocked, demo, draft, paused, unsaved, retry, risk } = useBody();
+  const demoName = useBody((s) => (s.demo ? s.profile.name : ''));
+  const blocked = useBody((s) => s.blocked);
+  const demo = useBody((s) => s.demo);
+  const hasDraft = useBody((s) => !!s.draft);
+  const paused = useBody((s) => s.paused);
+  const unsaved = useBody((s) => s.unsaved);
+  const retry = useBody((s) => s.retry);
+  const risk = useBody((s) => s.risk);
   const member = useMemberLabel();
   const [tab, setTab] = useState<Tab>('今日');
   const [mode, setMode] = useState<Mode>('week');
@@ -152,12 +170,19 @@ function Main({
       origin.current = null;
     }
   }, [focused, origin]);
-  const top = () => pane.current?.scrollTo({ y: 0, animated: false });
-  const setup = () => {
+  const top = React.useCallback(() => pane.current?.scrollTo({ y: 0, animated: false }), []);
+  const selectDate = React.useCallback(
+    (d: string) => {
+      setDate(d);
+      top();
+    },
+    [top],
+  );
+  const setup = React.useCallback(() => {
     if (!navigation.isFocused()) return;
     origin.current = active.current;
     navigation.navigate('Setup');
-  };
+  }, [navigation, origin, active]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function sync() {
@@ -193,34 +218,48 @@ function Main({
     const id = setTimeout(() => notify(''), 6000);
     return () => clearTimeout(id);
   }, [notice]);
-  function pick(t: Tab, d = today(), m: Mode = 'week', item?: Meal) {
-    top();
-    dismissReceipt();
-    setTab(t);
-    setMode(m);
-    setMeal(item);
-    setDate(d);
-    notify('');
-  }
-  function train(session: boolean) {
-    pick('训练', date, session ? 'session' : 'week');
-  }
-  function eat(m?: Meal) {
-    pick('饮食', date, 'week', date > today() ? undefined : m);
-  }
+  const pick = React.useCallback(
+    (t: Tab, d = today(), m: Mode = 'week', item?: Meal) => {
+      top();
+      dismissReceipt();
+      setTab(t);
+      setMode(m);
+      setMeal(item);
+      setDate(d);
+      notify('');
+    },
+    [top, dismissReceipt],
+  );
+  const train = React.useCallback(
+    (session: boolean) => {
+      pick('训练', date, session ? 'session' : 'week');
+    },
+    [pick, date],
+  );
+  const eat = React.useCallback(
+    (m?: Meal) => {
+      pick('饮食', date, 'week', date > today() ? undefined : m);
+    },
+    [pick, date],
+  );
   const home = tab === '今日';
   const sub = mode !== 'week' || !!meal;
   const page = mode === 'session' ? '跟练' : mode === 'history' ? '训练日志' : meal ? '记录' + meal : tab;
-  useEffect(() => {
-    const handle = BackHandler.addEventListener('hardwareBackPress', () => {
+  const onBack = useRef<() => boolean>(() => false);
+  React.useLayoutEffect(() => {
+    onBack.current = () => {
       if (!navigation.isFocused()) return false;
       if (sub) pick(tab, date);
       else if (!home) pick('今日');
       else return false;
       return true;
-    });
-    return () => handle.remove();
+    };
   });
+  useEffect(() => {
+    if (!focused) return;
+    const handle = BackHandler.addEventListener('hardwareBackPress', () => onBack.current());
+    return () => handle.remove();
+  }, [focused]);
   useEffect(() => {
     if (blocked) {
       top();
@@ -228,14 +267,13 @@ function Main({
     }
   }, [blocked, dismissReceipt]);
   const nav = <Nav tab={tab} pick={(t) => pick(t)} setup={setup} side={side} />;
-  const rest = getSession(profile, training, date).rest;
   const unavailable = blocked && tab !== '身体' && tab !== '我的';
   const hours = new Date().getHours();
   const hello =
     hours < 6 ? '夜深了' : hours < 11 ? '早上好' : hours < 14 ? '中午好' : hours < 18 ? '下午好' : '晚上好';
   const compact = width < 540;
   const narrow = width / fontScale < 370;
-  const greeting = demo ? (narrow ? hello : hello + '，' + profile.name) : hello + '，' + member;
+  const greeting = demo ? (narrow ? hello : hello + '，' + demoName) : hello + '，' + member;
   const dateText = narrow ? dateLabel(date).replace('  星期', ' 周') : dateLabel(date);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: side ? C.bg : 'white' }}>
@@ -287,7 +325,7 @@ function Main({
                 {demo && (
                   <Tap style={[row, { gap: 4, minHeight: 40 }]} onPress={setup}>
                     <Text style={{ color: compact ? C.blue : C.muted, fontSize: 15 }}>
-                      {draft
+                      {hasDraft
                         ? '继续填写'
                         : compact
                           ? '示例 · 建档'
@@ -366,10 +404,8 @@ function Main({
               ) : home ? (
                 <TodayScreen
                   date={date}
-                  setDate={(d) => {
-                    setDate(d);
-                    top();
-                  }}
+                  setDate={selectDate}
+                  currentDay={currentDay}
                   train={train}
                   eat={eat}
                   setup={setup}
@@ -377,14 +413,7 @@ function Main({
               ) : tab === '训练' ? (
                 <TrainingScreen mode={mode} date={date} onMode={(m, d) => pick('训练', d, m)} />
               ) : tab === '饮食' ? (
-                <FoodScreen
-                  date={date}
-                  meal={meal}
-                  onMeal={eat}
-                  onDate={setDate}
-                  rest={rest}
-                  targets={targetsFor(profile, rest)}
-                />
+                <FoodPage date={date} meal={meal} onMeal={eat} onDate={setDate} />
               ) : tab === '身体' ? (
                 <BodyScreen onEditProfile={setup} />
               ) : (
@@ -442,7 +471,10 @@ export default function AppNavigator() {
 // Do not carry a coach thread, a setup receipt, a selected day or a partially
 // entered meal across members. Editing the active member keeps the same key.
 function MemberSession() {
-  const { demo, draft, legacy, adding } = useBody();
+  const demo = useBody((s) => s.demo);
+  const hasDraft = useBody((s) => !!s.draft);
+  const legacy = useBody((s) => s.legacy);
+  const adding = useBody((s) => s.adding);
   const [entry, setEntry] = useState(adding ? 'setup' : demo ? 'welcome' : 'main');
   const origin = useRef<PressOrigin>(null);
   const [receipt, setReceipt] = useState<ProfileReceipt | null>(null);
@@ -467,7 +499,7 @@ function MemberSession() {
           initialParams={{
             notice: legacy
               ? '找到旧版档案，点「继续填写」可核对并沿用。'
-              : draft && demo
+              : hasDraft && demo
                 ? '上次填写的档案已保存，可以继续填写。'
                 : '',
           }}
