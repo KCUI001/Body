@@ -16,7 +16,17 @@ async function traceMotion(page) {
         if (!el) continue;
         const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform);
         if (id === 'dialog-panel' && matrix.m42 > 0) samples.add('slide');
-        if (id === 'page-reveal' && matrix.a < 1 && matrix.d < 1 && matrix.f < 0) samples.add('reveal');
+        const opacity = Number(getComputedStyle(el).opacity);
+        if (
+          id === 'page-reveal' &&
+          matrix.a === 1 &&
+          matrix.d === 1 &&
+          matrix.f > 0 &&
+          matrix.f < 12 &&
+          opacity > 0 &&
+          opacity < 1
+        )
+          samples.add('reveal');
       }
     });
     observer.observe(document.body, {
@@ -39,6 +49,7 @@ for (const reduced of [false, true]) {
     await trigger.click();
     await expect(sheet).toHaveCSS('pointer-events', 'auto');
     await expect(sheet.getByText('同意并继续')).toBeVisible();
+    await expect.poll(() => trigger.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
     await page.keyboard.press('Tab');
     await expect(sheet.locator(':focus')).toHaveCount(1);
     const samples = () => page.evaluate(() => Array.from(window.motionSamples));
@@ -48,6 +59,12 @@ for (const reduced of [false, true]) {
     await expect(sheet).toHaveCount(0);
     await expect(page.getByRole('button', { name: '示例 · 建档' })).toBeFocused();
     expect(await samples()).toEqual(reduced ? [] : ['reveal']);
+
+    await trigger.click();
+    await expect(sheet).toHaveCSS('pointer-events', 'auto');
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '示例 · 建档' })).toBeFocused();
 
     const coach = page.getByLabel('问教练', { exact: true });
     const dialog = page.getByTestId('dialog-panel');
@@ -95,4 +112,22 @@ test('窄屏下按需展开动作、营养和食物来源，连点一次只记�
   await expect(page.getByTestId('dialog-panel')).toHaveCount(0);
   await tab(page, '今日');
   await expect(page.getByText('1,331', { exact: true })).toBeVisible();
+});
+
+test('按住时切换减动偏好，取消后恢复并保留触控范围', async ({ page }) => {
+  await openDemo(page);
+  const button = page.getByRole('button', { name: '示例 · 建档', exact: true });
+  await button.hover();
+  const box = await button.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const scale = () => button.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+  await page.mouse.down();
+  await expect.poll(scale).toBeCloseTo(0.96, 2);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(scale).toBe(1);
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await expect(button).toHaveCSS('opacity', '1');
+  await expect(page.getByTestId('page-reveal')).toHaveCount(0);
 });

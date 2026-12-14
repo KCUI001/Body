@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Animated,
-  Easing,
   Pressable,
   StyleSheet,
   PressableProps,
@@ -12,10 +11,15 @@ import {
   ViewStyle,
   Platform,
 } from 'react-native';
-import { Motion, nativeDriver } from './components/Motion';
+import { EASE_OUT, Motion, nativeDriver } from './components/Motion';
 import { ChevronRight } from 'lucide-react-native';
 
 export const C = {
+  mint: '#12947F',
+  mintSoft: '#E2F7F1',
+  mintLine: '#9EE1CE',
+  surface: '#FFFFFF',
+  border: '#E6EBF2',
   ink: '#18233B',
   muted: '#616D83',
   blue: '#315EED',
@@ -49,12 +53,37 @@ export const fieldStyle: TextStyle = {
   fontSize: 16,
   color: C.ink,
 };
-export function Card({ style, children }: { style?: StyleProp<ViewStyle>; children: React.ReactNode }) {
-  return (
-    <View style={[{ backgroundColor: 'white', borderRadius: 20, padding: 20, gap: 16 }, style]}>
-      {children}
-    </View>
-  );
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: C.surface,
+    borderRadius: 20,
+    padding: 20,
+    gap: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(24,35,59,0.05)',
+  },
+  elevated: {
+    shadowColor: C.ink,
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+    overflow: 'visible',
+    ...(Platform.OS === 'web' && {
+      boxShadow: '0 2px 4px rgba(24,35,59,0.03), 0 8px 24px rgba(24,35,59,0.06)',
+    }),
+  },
+});
+export function Card({
+  style,
+  children,
+  elevated = false,
+}: {
+  style?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+  elevated?: boolean;
+}) {
+  return <View style={[styles.card, style, elevated && styles.elevated]}>{children}</View>;
 }
 export function Title({ style, children }: { style?: StyleProp<TextStyle>; children: React.ReactNode }) {
   return <Text style={[{ fontSize: 19, fontWeight: '700', color: C.ink }, style]}>{children}</Text>;
@@ -62,7 +91,25 @@ export function Title({ style, children }: { style?: StyleProp<TextStyle>; child
 export function Hint({ style, children }: { style?: StyleProp<TextStyle>; children: React.ReactNode }) {
   return <Text style={[{ fontSize: 15, lineHeight: 23, color: C.muted }, style]}>{children}</Text>;
 }
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+// Keep larger caller targets and leave any existing transform intact.
+function pressLayout(style: StyleProp<ViewStyle>) {
+  let minWidth = 44,
+    minHeight = 44,
+    transformed = false;
+  function read(value: unknown) {
+    if (Array.isArray(value)) return value.forEach(read);
+    if (!value || typeof value !== 'object') return;
+    const item = value as ViewStyle;
+    if (typeof item.minWidth === 'number') minWidth = Math.max(44, item.minWidth);
+    if (typeof item.minHeight === 'number') minHeight = Math.max(44, item.minHeight);
+    if (item.transform) transformed = true;
+  }
+  read(style);
+  return { target: { minWidth, minHeight }, transformed };
+}
 export function Tap({
+  feedback = 'scale',
   style,
   disabled,
   children,
@@ -70,28 +117,43 @@ export function Tap({
   onPressIn,
   onPressOut,
   ...props
-}: Omit<PressableProps, 'style' | 'children'> & { style?: StyleProp<ViewStyle>; children: React.ReactNode }) {
+}: Omit<PressableProps, 'style' | 'children'> & {
+  feedback?: 'scale' | 'opacity' | 'none';
+  style?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+}) {
   const { reduced, active } = React.useContext(Motion);
   const target = React.useRef<View>(null);
-  const [wash] = React.useState(() => new Animated.Value(0));
+  const [press] = React.useState(() => new Animated.Value(0));
   const [hover, setHover] = React.useState(false);
   React.useEffect(() => {
-    wash.setValue(0);
-    return () => wash.stopAnimation();
-  }, [wash, disabled, reduced]);
-  const shade = (toValue: number, duration: number) => {
-    if (reduced) wash.setValue(toValue);
+    press.setValue(0);
+    return () => press.stopAnimation();
+  }, [press, disabled, reduced, feedback]);
+  const layout = React.useMemo(() => pressLayout(style), [style]);
+  const scale = feedback === 'scale' && !reduced && !layout.transformed;
+  const hovering = hover && Platform.OS === 'web';
+  const animation = React.useMemo(
+    () => ({
+      transform: [{ scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] }) }],
+      opacity: press.interpolate({ inputRange: [0, 1], outputRange: [hovering ? 0.85 : 1, 0.72] }),
+    }),
+    [press, hovering],
+  );
+  const animatePress = (toValue: number, duration: number) => {
+    if (disabled || feedback === 'none') return;
+    if (reduced) press.setValue(toValue);
     else
-      Animated.timing(wash, {
+      Animated.timing(press, {
         toValue,
         duration,
-        easing: Easing.out(Easing.quad),
+        easing: EASE_OUT,
         useNativeDriver: nativeDriver,
         isInteraction: false,
       }).start();
   };
   return (
-    <Pressable
+    <AnimatedPressable
       ref={target}
       accessibilityRole="button"
       disabled={disabled}
@@ -99,11 +161,11 @@ export function Tap({
       onHoverOut={() => setHover(false)}
       {...props}
       onPressIn={(event) => {
-        shade(0.06, 90);
+        animatePress(1, 80);
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
-        shade(0, 200);
+        animatePress(0, 140);
         onPressOut?.(event);
       }}
       onPress={
@@ -118,28 +180,20 @@ export function Tap({
           }
         })
       }
-      aria-checked={props.accessibilityState?.checked}
-      aria-selected={props.accessibilityState?.selected}
-      aria-expanded={props.accessibilityState?.expanded}
-      style={[style, { opacity: disabled ? 0.45 : hover && Platform.OS === 'web' ? 0.85 : 1 }]}
+      aria-checked={props['aria-checked'] ?? props.accessibilityState?.checked}
+      aria-selected={props['aria-selected'] ?? props.accessibilityState?.selected}
+      aria-expanded={props['aria-expanded'] ?? props.accessibilityState?.expanded}
+      style={[
+        style,
+        layout.target,
+        !disabled &&
+          feedback !== 'none' &&
+          (scale ? { transform: animation.transform } : { opacity: animation.opacity }),
+        disabled ? { opacity: 0.45 } : hovering && (scale || feedback === 'none') ? { opacity: 0.85 } : null,
+      ]}
     >
       {children}
-      {!disabled && (
-        <Animated.View
-          pointerEvents="none"
-          accessible={false}
-          importantForAccessibility="no-hide-descendants"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              borderRadius: StyleSheet.flatten(style)?.borderRadius ?? 10,
-              backgroundColor: C.ink,
-              opacity: wash,
-            },
-          ]}
-        />
-      )}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 export function Button({
@@ -157,6 +211,7 @@ export function Button({
 }) {
   return (
     <Tap
+      feedback={variant === 'danger' ? 'opacity' : 'scale'}
       disabled={disabled}
       onPress={onPress}
       style={[
@@ -188,7 +243,7 @@ export function Link({
   arrow?: boolean;
 }) {
   return (
-    <Tap hitSlop={6} onPress={onPress} style={[row, { minHeight: 36, gap: 2 }]}>
+    <Tap feedback="opacity" hitSlop={6} onPress={onPress} style={[row, { minHeight: 44, gap: 2 }]}>
       <Text style={{ fontWeight: '600', color: C.blue, fontSize: 15, flexShrink: 1 }}>{label}</Text>
       {arrow && <ChevronRight size={16} color={C.blue} />}
     </Tap>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, View } from 'react-native';
+import { AccessibilityInfo, Easing, Platform, View } from 'react-native';
 
+export const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 export const nativeDriver = Platform.OS !== 'web';
 export type PressOrigin = React.RefObject<View> | null;
 export const Motion = React.createContext<{

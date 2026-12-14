@@ -1,7 +1,7 @@
 import React, { useContext, useRef, useState, useEffect } from 'react';
-import { Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet } from 'react-native';
+import { Animated, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Motion, nativeDriver } from './Motion';
+import { EASE_OUT, Motion, nativeDriver } from './Motion';
 
 // Keep the native window mounted until the exit finishes. A second tap/back must
 // never submit the same record twice or steal the pending navigation action.
@@ -12,21 +12,34 @@ export function useDialog(onClosed: () => void) {
   const leaving = useRef(false);
   const shown = useRef(false);
   useEffect(() => () => progress.stopAnimation(), [progress]);
+  const pending = useRef<(() => void) | undefined>();
+  function complete() {
+    const done = pending.current;
+    pending.current = undefined;
+    done?.();
+  }
+  React.useLayoutEffect(() => {
+    if (reduced && (shown.current || leaving.current)) {
+      progress.setValue(leaving.current ? 0 : 1);
+      complete();
+    }
+  }, [progress, reduced]);
   function play(open: boolean, done?: () => void) {
+    pending.current = done;
     const toValue = open ? 1 : 0;
     if (reduced) {
       progress.setValue(toValue);
-      done?.();
+      complete();
       return;
     }
     Animated.timing(progress, {
       toValue,
-      duration: open ? 180 : 150,
-      easing: Easing.inOut(Easing.quad),
+      duration: open ? 180 : 130,
+      easing: EASE_OUT,
       useNativeDriver: nativeDriver,
       isInteraction: false,
     }).start(({ finished }) => {
-      if (finished) done?.();
+      if (finished && !open) complete();
     });
   }
   function show() {
@@ -66,7 +79,7 @@ export function Dialog({
   const { progress, show, close, closing } = motion;
   const { reduced } = useContext(Motion);
   const shift = React.useMemo(
-    () => progress.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }),
+    () => progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }),
     [progress],
   );
   return (

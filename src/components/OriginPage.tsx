@@ -1,101 +1,15 @@
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, BackHandler, Easing, Keyboard, Platform, StyleSheet, View } from 'react-native';
-import { Motion, nativeDriver, type PressOrigin } from './Motion';
+import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Animated, BackHandler, Keyboard, Platform, StyleSheet, View } from 'react-native';
+import { EASE_OUT, Motion, nativeDriver, type PressOrigin } from './Motion';
 import { C } from '../ui';
-
-type Bounds = { x: number; y: number; width: number; height: number };
-type Frame = { dx: number; dy: number; sx: number; sy: number };
-const duration = { enter: 300, exit: 240 };
-
-// Measure only at the two ends. A failed or recycled trigger should never hold a page open.
-function measure(host: View | null, source: PressOrigin, done: (frame: Frame | null) => void) {
-  let live = true;
-  const target = source?.current;
-  const finish = (frame: Frame | null) => {
-    if (!live) return;
-    live = false;
-    clearTimeout(timer);
-    done(frame);
-  };
-  const timer = setTimeout(() => finish(null), 100);
-  if (!target || !host) finish(null);
-  else {
-    let container: Bounds | undefined, button: Bounds | undefined;
-    const resolve = () => {
-      if (!container || !button) return;
-      if (source.current !== target) return finish(null);
-      const { width, height } = container;
-      const x = button.x - container.x,
-        y = button.y - container.y;
-      if (
-        ![x, y, width, height, button.width, button.height].every(Number.isFinite) ||
-        width <= 0 ||
-        height <= 0 ||
-        x < 0 ||
-        y < 0 ||
-        x + button.width > width + 1 ||
-        y + button.height > height + 1 ||
-        button.width < 1 ||
-        button.height < 1
-      )
-        return finish(null);
-      finish({
-        sx: button.width / width,
-        sy: button.height / height,
-        dx: x + (button.width - width) / 2,
-        dy: y + (button.height - height) / 2,
-      });
-    };
-    host.measureInWindow((x, y, width, height) => {
-      container = { x, y, width, height };
-      resolve();
-    });
-    target.measureInWindow((x, y, width, height) => {
-      button = { x, y, width, height };
-      resolve();
-    });
-  }
-  return () => {
-    live = false;
-    clearTimeout(timer);
-  };
-}
-
-// Transform the clip, then cancel that transform on its contents. Text and inputs
-// retain their final size and stay mounted as the outline opens up around them.
-function reveal(progress: Animated.Value, frame: Frame) {
-  const between = (from: number, to: number) =>
-    progress.interpolate({ inputRange: [0, 1], outputRange: [from, to], extrapolate: 'clamp' });
-  const x = between(frame.dx, 0),
-    y = between(frame.dy, 0),
-    sx = between(frame.sx, 1),
-    sy = between(frame.sy, 1);
-  return {
-    shell: {
-      transform: [{ translateX: x }, { translateY: y }, { scaleX: sx }, { scaleY: sy }],
-      borderRadius: Animated.divide(between(16, 0), frame.sx >= frame.sy ? sx : sy),
-      overflow: 'hidden' as const,
-    },
-    content: {
-      transform: [
-        { scaleY: Animated.divide(1, sy) },
-        { scaleX: Animated.divide(1, sx) },
-        { translateY: Animated.multiply(-1, y) },
-        { translateX: Animated.multiply(-1, x) },
-      ],
-      opacity: progress.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, 1, 1] }),
-    },
-  };
-}
 
 type Props = { source: PressOrigin; onClosed: () => void; children: (close: () => void) => React.ReactNode };
 export function OriginPage({ source, onClosed, children }: Props) {
   const { reduced } = useContext(Motion);
+  const origin = useRef(source);
   const host = useRef<View>(null);
   const [progress] = useState(() => new Animated.Value(0));
   const [phase, setPhase] = useState<'enter' | 'ready' | 'exit'>('enter');
-  const [frame, setFrame] = useState<Frame | null | undefined>();
-  const [bounds, setBounds] = useState('');
   const closed = useRef(onClosed);
   useLayoutEffect(() => {
     closed.current = onClosed;
@@ -104,10 +18,13 @@ export function OriginPage({ source, onClosed, children }: Props) {
     Keyboard.dismiss();
     setPhase('exit');
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (Platform.OS === 'web') {
       const onKey = (event: KeyboardEvent) => {
-        if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) close();
+        if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+          event.preventDefault();
+          close();
+        }
       };
       document.addEventListener('keydown', onKey);
       return () => document.removeEventListener('keydown', onKey);
@@ -120,16 +37,27 @@ export function OriginPage({ source, onClosed, children }: Props) {
   }, [close]);
 
   useLayoutEffect(() => {
-    if (phase === 'ready' || reduced || !bounds) return;
-    return measure(host.current, source, setFrame);
-  }, [phase, bounds, source, reduced]);
-  useEffect(() => {
     if (phase === 'ready') return;
     const finish = () => {
-      if (phase === 'exit') closed.current();
-      else {
+      if (phase === 'enter') {
         setPhase('ready');
-        setFrame(undefined);
+        return;
+      }
+      const trigger = origin.current?.current;
+      closed.current();
+      // An instant Escape can finish before the navigator removes inert.
+      // Restore only a dropped focus, never override a later user selection.
+      if (Platform.OS === 'web' && trigger instanceof HTMLElement) {
+        requestAnimationFrame(() => {
+          if (
+            document.activeElement === document.body &&
+            trigger === origin.current?.current &&
+            trigger.isConnected &&
+            !trigger.closest('[inert]')
+          ) {
+            trigger.focus({ preventScroll: true });
+          }
+        });
       }
     };
     if (reduced) {
@@ -137,11 +65,10 @@ export function OriginPage({ source, onClosed, children }: Props) {
       finish();
       return;
     }
-    if (frame === undefined) return;
     const transition = Animated.timing(progress, {
       toValue: phase === 'enter' ? 1 : 0,
-      duration: duration[phase],
-      easing: Easing.bezier(0.2, 0, 0, 1),
+      duration: phase === 'enter' ? 180 : 130,
+      easing: EASE_OUT,
       useNativeDriver: nativeDriver,
       isInteraction: false,
     });
@@ -149,21 +76,20 @@ export function OriginPage({ source, onClosed, children }: Props) {
       if (finished) finish();
     });
     return () => transition.stop();
-  }, [phase, frame, progress, reduced]);
+  }, [phase, progress, reduced]);
 
-  const clip = useMemo(
-    () => (frame && !reduced ? reveal(progress, frame) : null),
-    [frame, progress, reduced],
-  );
+  useLayoutEffect(() => {
+    const page = host.current;
+    if (phase !== 'ready' || Platform.OS !== 'web' || !(page instanceof HTMLElement)) return;
+    // Start keyboard navigation inside the sheet, even on an instantaneous open.
+    page.tabIndex = -1;
+    if (!page.contains(document.activeElement)) page.focus({ preventScroll: true });
+  }, [phase]);
+
+  const shift = useMemo(() => progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }), [progress]);
   const moving = phase !== 'ready';
   return (
-    <View
-      ref={host}
-      collapsable={false}
-      style={{ flex: 1 }}
-      accessibilityViewIsModal
-      onLayout={({ nativeEvent: { layout } }) => setBounds(layout.width + 'x' + layout.height)}
-    >
+    <View ref={host} style={{ flex: 1 }} accessibilityViewIsModal>
       <Animated.View
         testID="page-reveal"
         pointerEvents={moving ? 'none' : 'auto'}
@@ -171,11 +97,10 @@ export function OriginPage({ source, onClosed, children }: Props) {
         importantForAccessibility={moving ? 'no-hide-descendants' : 'auto'}
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: C.bg },
-          clip ? clip.shell : { opacity: moving ? progress : 1 },
+          { backgroundColor: C.bg, opacity: progress, transform: reduced ? [] : [{ translateY: shift }] },
         ]}
       >
-        <Animated.View style={[StyleSheet.absoluteFill, clip?.content]}>{children(close)}</Animated.View>
+        {children(close)}
       </Animated.View>
     </View>
   );

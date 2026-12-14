@@ -44,3 +44,33 @@ test('web export preserves plain JS and preloads exactly one matching font URL',
   assert.equal(html.match(/rel="preload"/g).length, 1);
   assert.ok(html.includes('/assets/Manrope_800ExtraBold.' + hash + '.ttf?platform=web&amp;hash=' + hash));
 });
+
+test('launcher, adaptive foreground and favicon match Expo config and safe circles', () => {
+  const { PNG } = require('pngjs');
+  const {
+    icon,
+    android: { adaptiveIcon },
+    web,
+  } = require('../app.json').expo;
+  assert.equal(adaptiveIcon.backgroundColor, '#D9F5EC');
+  for (const [file, name, size, alpha, radius] of [
+    [icon, 'icon', 1024, false, 305],
+    [adaptiveIcon.foregroundImage, 'adaptive-foreground', 1024, true, 300],
+    [web.favicon, 'favicon', 192, false, 192],
+  ]) {
+    assert.equal(file, './assets/' + name + '.png');
+    const png = PNG.sync.read(fs.readFileSync(path.resolve(__dirname, '..', file)));
+    assert.deepEqual([png.width, png.height, png.depth, png.colorType], [size, size, 8, alpha ? 6 : 2]);
+    const pixels = png.data;
+    assert.equal(pixels.readUInt32BE(4 * ((size * size) / 2 + size / 2)), 0xffffffff);
+    let occupied = 0;
+    for (let i = 0; i < size * size; i++) {
+      if (alpha ? !pixels[4 * i + 3] : pixels.readUInt32BE(4 * i) === 0xd9f5ecff) continue;
+      occupied++;
+      const x = (i % size) + 0.5 - size / 2;
+      const y = Math.floor(i / size) + 0.5 - size / 2;
+      assert.ok(x * x + y * y <= radius * radius, name);
+    }
+    assert.ok(occupied > size * size * 0.15);
+  }
+});

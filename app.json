@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "body",
-    "primaryColor": "#315EED",
+    "primaryColor": "#149B82",
     "description": "你的专属健身饮食助手",
     "splash": {
       "backgroundColor": "#F4F6FA",
@@ -28,8 +28,8 @@
       "versionCode": 4,
       "allowBackup": false,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#315EED"
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundColor": "#D9F5EC"
       },
       "permissions": [],
       "blockedPermissions": [
@@ -42,7 +42,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/icon.png"
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [],
     "icon": "./assets/icon.png"
