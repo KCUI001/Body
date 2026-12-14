@@ -114,15 +114,15 @@ function PreviewEntry() {
           {
             gap: 10,
             padding: 16,
-            backgroundColor: C.surface,
-            borderRadius: 18,
+            backgroundColor: C.pale,
+            borderRadius: 16,
             opacity: !enabled || pressed ? 0.55 : 1,
           },
         ]}
       >
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={{ color: C.blue, fontSize: 16, fontWeight: '600' }}>预览首次打开样式</Text>
-          <Hint>仅用虚构资料体验欢迎页与建档，不影响真实档案</Hint>
+          <Hint>使用虚构资料，不影响真实档案</Hint>
         </View>
         <ChevronRight color={C.muted} size={18} />
       </Pressable>
@@ -187,7 +187,6 @@ function SystemAccess() {
         style={[between, { gap: 8, minHeight: 44 }]}
       >
         <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>系统权限</Text>
-        <Hint>均未接入</Hint>
         <ChevronRight
           size={18}
           color={C.muted}
@@ -322,14 +321,12 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
           )}
         </Card>
       )}
-      <Card>
+      <Card style={{ gap: 12 }}>
         <View style={[row, { gap: 10 }]}>
           <ShieldCheck size={22} color={C.blue} />
           <Title style={{ flex: 1 }}>隐私与数据</Title>
         </View>
-        <Hint>
-          档案仅存本机，未单独加密。使用这台设备的人都能切换查看。清除应用或浏览器数据会丢失所有成员的记录。
-        </Hint>
+        <Hint>档案仅存本机，未单独加密，共用者可切换查看。清除应用或浏览器数据会删除所有成员的记录。</Hint>
         {!demo && (
           <View style={{ gap: 6 }}>
             <View style={[between, { gap: 10 }]}>
@@ -377,12 +374,12 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}
       </Card>
       <PreviewEntry />
-      <Hint style={{ textAlign: 'center' }}>
+      <Hint style={{ textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
         Body {Constants.expoConfig?.version}
         {Platform.OS === 'android' && Constants.expoConfig?.android?.versionCode
           ? '（构建 ' + Constants.expoConfig.android.versionCode + '）'
           : ''}
-        {'　'}非医疗建议{'\n'}内容与安全规则 {ruleVersion}
+        {'　'}非医疗建议{'\n'}安全规则 {ruleVersion}
       </Hint>
     </View>
   );

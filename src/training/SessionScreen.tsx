@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { TabActive } from '../navigation/TabHost';
-import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ShieldAlert, Timer } from 'lucide-react-native';
 import { areas, updateRecovery } from '../metrics/model';
 import { useBody } from '../store/body';
@@ -37,6 +37,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   const training = useBody((s) => s.training);
   const patch = useBody((s) => s.patch);
   const blocked = useBody((s) => s.blocked);
+  const compact = useWindowDimensions().height < 640;
   const [ending, setEnding] = useState(false);
   const [planOpen, setPlanOpen] = useState(() => date !== today());
   const session = getSession(profile, training, date);
@@ -134,9 +135,9 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   return (
     <View style={s.stack}>
       {!preview && current && (
-        <Card>
+        <Card elevated style={{ padding: compact ? 12 : 16, gap: compact ? 7 : 12 }}>
           <View style={[between, s.wrap]}>
-            <Title style={{ fontSize: 23 }}>{current.exercise.name}</Title>
+            <Title style={{ fontSize: 25, flexShrink: 1 }}>{current.exercise.name}</Title>
             <Tap onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 44 }]}>
               <ShieldAlert size={17} color={C.red} />
               <Text style={s.alert}>疼痛或不适</Text>
@@ -157,7 +158,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
                 return (
                   <View key={x.name} style={[s.track, { flex: x.sets }]}>
                     <View
-                      style={{ width: `${(100 * count) / x.sets}%`, height: 6, backgroundColor: C.blue }}
+                      style={{ width: `${(100 * count) / x.sets}%`, height: 8, backgroundColor: C.blue }}
                     />
                   </View>
                 );
@@ -289,14 +290,21 @@ function SetEditor({
           <Link label="结束休息" onPress={onSkip} />
         </View>
       )}
-      <Text style={s.copy}>
-        {x.tip}
-        {x.mistake}
-      </Text>
+      <View style={{ gap: 6 }}>
+        <Text style={s.copy}>
+          <Text style={s.blue}>要点　</Text>
+          {x.tip}
+        </Text>
+        <Text style={s.copy}>
+          <Text style={{ fontWeight: '700' }}>注意避坑　</Text>
+          {x.mistake}
+        </Text>
+      </View>
       <View style={[between, s.wrap]}>
         <View style={{ gap: 4 }}>
-          <Text style={s.copy}>
-            目标 {target(x)} · 休息 {x.rest} 秒
+          <Text style={[s.copy, { fontWeight: '700', fontSize: 18 }]}>
+            目标 {target(x)}{' '}
+            <Text style={{ fontWeight: '400', fontSize: 15, color: C.muted }}>· 休息 {x.rest} 秒</Text>
           </Text>
           <Hint>
             {x.muscle} · {x.weight}

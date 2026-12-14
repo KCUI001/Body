@@ -89,38 +89,28 @@ function DailyBudget({ values, targets, rest }: Pick<Props, 'targets' | 'rest'> 
         )}
       </View>
       <View style={{ gap: 12 }}>
-        {nutrients.map(([key, label, color]) => {
-          const difference = targets ? Number((targets[key] - values[key]).toFixed(1)) : null;
-          return (
-            <View key={key} style={{ gap: 6 }}>
-              <View style={[between, { alignItems: 'flex-start', gap: 6 }]}>
-                <Text style={s.name}>{label}</Text>
-                <View style={[row, { flex: 1, flexWrap: 'wrap', justifyContent: 'flex-end', columnGap: 8 }]}>
-                  <Text style={s.amount}>
-                    {values[key]}
-                    {targets && ' / ' + targets[key]} 克
-                  </Text>
-                  {difference !== null && (
-                    <Text style={[s.amount, { color: C.ink, minWidth: 88, textAlign: 'right' }]}>
-                      {difference < 0 ? '超出' : '还剩'} {Math.abs(difference)} 克
-                    </Text>
-                  )}
-                </View>
-              </View>
-              {targets && (
-                <View style={s.track}>
-                  <View
-                    style={{
-                      backgroundColor: color,
-                      width: `${Math.min(100, (values[key] / Math.max(targets[key], 1)) * 100)}%`,
-                      height: 7,
-                    }}
-                  />
-                </View>
-              )}
+        {nutrients.map(([key, label, color]) => (
+          <View key={key} style={{ gap: 6 }}>
+            <View style={[between, { alignItems: 'flex-start', gap: 6 }]}>
+              <Text style={s.name}>{label}</Text>
+              <Text style={[figures, s.amount, { flexShrink: 1, textAlign: 'right' }]}>
+                {values[key]}
+                {targets && ' / ' + targets[key]} 克
+              </Text>
             </View>
-          );
-        })}
+            {targets && (
+              <View style={s.track}>
+                <View
+                  style={{
+                    backgroundColor: color,
+                    width: `${Math.min(100, (values[key] / Math.max(targets[key], 1)) * 100)}%`,
+                    height: 7,
+                  }}
+                />
+              </View>
+            )}
+          </View>
+        ))}
       </View>
       {remaining !== null && remaining < 0 && <Hint>偶尔超出没关系，不用刻意少吃。</Hint>}
       {details && (
@@ -197,6 +187,21 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
                       {!!entries.length && <Arrow size={18} color={C.muted} />}
                     </View>
                     <Hint>{future ? planned : recorded}</Hint>
+                    {!future && !open && entries.length > 0 && (
+                      <View style={[row, { gap: 4 }]}>
+                        <Text numberOfLines={1} style={{ flexShrink: 1, color: C.muted, fontSize: 14 }}>
+                          {entries
+                            .slice(0, 2)
+                            .map(({ food }) => food.name)
+                            .join('、')}
+                        </Text>
+                        {entries.length > 2 && (
+                          <Text style={{ flexShrink: 0, color: C.muted, fontSize: 14 }}>
+                            等 {entries.length} 项
+                          </Text>
+                        )}
+                      </View>
+                    )}
                   </View>
                 </MealRow>
                 {!future && (
