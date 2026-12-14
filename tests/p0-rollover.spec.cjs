@@ -96,3 +96,46 @@ test('F2-4/F6-4 • 关闭普通提醒不隐藏危险提示，身体和我的仍
     await expect(page.getByText('目标怎么算？')).toHaveCount(0);
   }
 });
+
+test.describe('隐藏页跨日', () => {
+  test.use({ timezoneId: 'Asia/Taipei' });
+  test.beforeEach(async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-14T23:58:00+08:00') });
+    await openDemo(page);
+    await page.clock.pauseAt(new Date('2026-12-14T23:59:52+08:00'));
+  });
+
+  test('隐藏跟练保留原日组数，关闭旧教练并回到新今日，历史饮食不前移', async ({ page }) => {
+    await press(page, '开始训练');
+    await press(page, '完成本组');
+    await tab(page, '饮食');
+    await page.getByLabel('前一天').click();
+    await page.getByLabel('添加晚餐').click();
+    await page.getByLabel('问教练').click();
+    await expect(page.getByLabel('教练问题')).toBeVisible();
+    await page.clock.runFor(8100);
+    await expect(page.getByText(/已记的组保留在原日期/)).toBeVisible();
+    await expect(page.getByTestId('dialog-panel')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '今日', selected: true })).toBeVisible();
+    await tab(page, '饮食');
+    await expect(page.getByText('12月13日', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('搜索食物')).toHaveCount(0);
+    await tab(page, '训练');
+    await press(page, '训练日志');
+    await expect(page.getByText(/12月14日.*\s1 组/)).toBeVisible();
+  });
+
+  test('隐藏的明日饮食预览在午夜变为可写，今日同步推进', async ({ page }) => {
+    await page.getByLabel(/12月15日.*休息/).click();
+    await page.getByLabel('查看午餐').click();
+    await expect(page.getByLabel('添加午餐')).toHaveCount(0);
+    await tab(page, '身体');
+    await page.clock.runFor(8100);
+    await tab(page, '饮食');
+    await expect(page.getByText(/^今天\s+12月15日$/)).toBeVisible();
+    await expect(page.getByLabel('添加午餐')).toBeVisible();
+    await tab(page, '今日');
+    await expect(page.getByLabel('记录午餐')).toBeVisible();
+    await expect(page.getByText(/12月15日.*星期二/)).toBeVisible();
+  });
+});

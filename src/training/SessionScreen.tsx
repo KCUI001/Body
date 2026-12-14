@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { TabActive } from '../navigation/TabHost';
+import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ShieldAlert, Timer } from 'lucide-react-native';
 import { areas, updateRecovery } from '../metrics/model';
 import { useBody } from '../store/body';
@@ -251,13 +252,25 @@ function SetEditor({
   const [reps, setReps] = useState(String(x.reps));
   const [kg, setKg] = useState(String(previousKg));
   const [swap, setSwap] = useState(false);
+  const active = React.useContext(TabActive);
   const resting = restUntil > now;
   const seconds = Math.ceil((restUntil - now) / 1000);
   useEffect(() => {
-    if (!resting) return;
-    const timer = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(timer);
-  }, [resting]);
+    if (!active || !resting) return;
+    let timer: ReturnType<typeof setInterval>;
+    const sync = (state: string) => {
+      clearInterval(timer);
+      if (state !== 'active') return;
+      setNow(Date.now());
+      if (restUntil > Date.now()) timer = setInterval(() => setNow(Date.now()), 500);
+    };
+    sync(AppState.currentState);
+    const sub = AppState.addEventListener('change', sync);
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [active, resting, restUntil]);
 
   const invalidWeight = !/^\d+([.,]\d{1,2})?$/.test(kg) || Number(kg.replace(',', '.')) > 500;
   const max = x.unit === '秒' ? 7200 : 300;
