@@ -12,6 +12,8 @@ import {
 import { ArrowLeft, Check } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../../ui';
+import { Avatar, avatarNames } from '../../components/Avatars';
+import { avatarIds } from '../../types';
 import type { Profile, Area } from '../../types';
 import type { Draft, TextField } from '../../store/defaults';
 import { labels, range, type Field } from './reducer';
@@ -217,6 +219,32 @@ function Form({
               onBlur={flushDraft}
             />
           </View>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 4 }}
+          >
+            {avatarIds.map((id) => {
+              const selected = p.avatarId === id;
+              return (
+                <Tap
+                  key={id}
+                  accessibilityLabel={'头像，' + avatarNames[id]}
+                  accessibilityState={{ selected }}
+                  onPress={() => edit({ avatarId: selected ? undefined : id })}
+                  style={{
+                    padding: 2,
+                    borderWidth: 2,
+                    borderRadius: 24,
+                    borderColor: selected ? C.blue : 'transparent',
+                  }}
+                >
+                  <Avatar id={id} size={36} />
+                </Tap>
+              );
+            })}
+          </ScrollView>
           <View style={[row, { gap: 10, flexWrap: 'wrap' }]}>
             <Text style={s.label}>生理性别</Text>
             <Choices

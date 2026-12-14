@@ -77,12 +77,14 @@ test('示例转正、新增与切换家人均销毁所有旧页和历史选择',
   await create(page, '小甲');
   await today(page);
   await yesterday(page);
+  await tab(page, '今日');
   await press(page, '切换档案，当前为小甲');
   await press(page, '添加家人');
   await create(page, '小乙');
   await today(page);
   await yesterday(page);
   await tab(page, '身体');
+  await tab(page, '今日');
   await press(page, '切换档案，当前为小乙');
   await press(page, '切换到小甲');
   await today(page);

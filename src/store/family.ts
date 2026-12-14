@@ -1,3 +1,4 @@
+import { isAvatarId, type AvatarId } from '../types';
 import {
   createLocalStore,
   firstId,
@@ -10,13 +11,20 @@ import {
 } from './local';
 import { reconcile } from './concurrent';
 
-export type Member = { id: string; name: string };
+export type Member = { id: string; name: string; avatarId?: AvatarId };
+
+export const memberRole = (id: string) => (id === firstId ? '主用户' : '家人');
+
+export function memberOf(id: string, { name, avatarId }: Pick<Member, 'name' | 'avatarId'>): Member {
+  return isAvatarId(avatarId) ? { id, name, avatarId } : { id, name };
+}
+
 export class PrivacyChanged extends Error {
   constructor(readonly saved: Snapshot) {
     super('Profile use changed in another window');
   }
 }
-type Header = { id: string; order: number; name: string | null; raw: string };
+type Header = { id: string; order: number; name: string | null; avatarId?: AvatarId; raw: string };
 
 // The v3 manifests themselves are the index. A switch republishes just the
 // destination manifest with a higher order. Deleting it reveals the previous
@@ -46,14 +54,14 @@ async function index(storage: Storage) {
       // Use the existing unnamed label for an unreadable inactive profile.
       // Its full contents must pass validation before it can become active.
       const name = typeof data?.profile?.name === 'string' ? data.profile.name : '';
-      return { id, order, name: data ? name : null, raw };
+      return { id, order, name: data ? name : null, avatarId: data?.profile?.avatarId, raw };
     })
     .sort((a, b) => b.order - a.order);
 }
 
 function membersOf(rows: Header[]) {
   return rows
-    .flatMap(({ id, name }) => (name === null ? [] : [{ id, name }]))
+    .flatMap(({ id, name, avatarId }) => (name === null ? [] : [memberOf(id, { name, avatarId })]))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -247,7 +255,7 @@ export function createFamilyStore(storage: Storage) {
       published(raw) {
         const { data, revision } = JSON.parse(raw);
         rows = [
-          { id, order, raw, name: data ? data.profile.name : null },
+          { id, order, raw, name: data ? data.profile.name : null, avatarId: data?.profile.avatarId },
           ...rows.filter((r) => r.id !== id),
         ];
         old = legacy = null;
@@ -282,7 +290,7 @@ export function createFamilyStore(storage: Storage) {
     const adding = id !== firstId && !saved?.data;
     if (adding && rows.length < 2) throw Error('Missing original member');
     const previous = id === firstId && !saved?.data ? await storage.getItem(legacyKey) : null;
-    const members = saved?.data && !rows.length ? [{ id, name: saved.data.profile.name }] : membersOf(rows);
+    const members = saved?.data && !rows.length ? [memberOf(id, saved.data.profile)] : membersOf(rows);
     current = store;
     pending = adding ? id : null;
     return { saved, members, adding, previous, activeId: saved?.data ? id : null };
