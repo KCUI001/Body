@@ -4,11 +4,9 @@ import {
   Platform,
   ActivityIndicator,
   View,
-  ScrollView,
   Text,
   StyleSheet,
   useWindowDimensions,
-  AppState,
 } from 'react-native';
 import { NavigationContainer, DefaultTheme, useIsFocused } from '@react-navigation/native';
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -40,6 +38,7 @@ import BodyScreen from '../metrics/BodyScreen';
 import FoodScreen from '../food/FoodScreen';
 import type { Meal } from '../food/model';
 import ProfileScreen from '../screens/ProfileScreen';
+import { TabHost, TabPane, type Tabs, type Tab, type Page } from './TabHost';
 import FirstSetup from './FirstSetup';
 import { MemberPicker, useMemberLabel } from './MemberPicker';
 import WelcomeScreen from '../screens/WelcomeScreen';
@@ -55,8 +54,6 @@ const tabs = [
   ['身体', ChartNoAxesCombined],
   ['我的', UserRound],
 ] as const;
-type Tab = (typeof tabs)[number][0];
-type Mode = 'week' | 'history' | 'session';
 type Routes = { Main: { notice?: string } | undefined; Setup: undefined };
 const Stack = createNativeStackNavigator<Routes>();
 
@@ -76,7 +73,7 @@ function Nav({
     <View style={side ? [s.side, { width: wide ? 218 : 182 }] : s.bottom}>
       {side && (
         <View style={{ marginBottom: 28 }}>
-          <MemberPicker side setup={setup} />
+          <MemberPicker key={tab} side setup={setup} />
         </View>
       )}
       {tabs.map(([name, Icon]) => {
@@ -123,40 +120,85 @@ function FoodPage(props: Omit<React.ComponentProps<typeof FoodScreen>, 'rest' | 
   return <FoodScreen {...props} rest={rest} targets={targetsFor(profile, rest)} />;
 }
 
-function Main({
-  route,
-  navigation,
-  origin,
-  receipt,
-  dismissReceipt,
-}: NativeStackScreenProps<Routes, 'Main'> & {
+const Content = React.memo(function Content({
+  tab,
+  page,
+  currentDay,
+  open,
+  setup,
+}: {
+  tab: Tab;
+  page: Page;
+  currentDay: string;
+  open: Tabs['open'];
+  setup: () => void;
+}) {
+  const { date, mode, meal } = page;
+  const eat = (m?: Meal) => open('饮食', date, 'week', date > today() ? undefined : m);
+  if (tab === '今日')
+    return (
+      <TodayScreen
+        date={date}
+        setDate={(d) => open('今日', d)}
+        currentDay={currentDay}
+        train={(session) => open('训练', date, session ? 'session' : 'week')}
+        eat={eat}
+        setup={setup}
+      />
+    );
+  if (tab === '训练') return <TrainingScreen mode={mode} date={date} onMode={(m, d) => open('训练', d, m)} />;
+  if (tab === '饮食')
+    return <FoodPage date={date} meal={meal} onMeal={eat} onDate={(d) => open('饮食', d)} />;
+  if (tab === '身体') return <BodyScreen onEditProfile={setup} />;
+  return <ProfileScreen setup={setup} />;
+});
+
+type MainProps = NativeStackScreenProps<Routes, 'Main'> & {
   origin: React.MutableRefObject<PressOrigin>;
   receipt: ProfileReceipt | null;
   dismissReceipt: () => void;
-}) {
+};
+
+function Main(props: MainProps) {
+  const demo = useBody((s) => s.demo);
+  const activeId = useBody((s) => s.activeId);
+  return (
+    <TabHost
+      key={String(demo) + ':' + activeId}
+      initialNotice={props.route.params?.notice || ''}
+      dismissReceipt={props.dismissReceipt}
+    >
+      {(tabs) => <MainLayout {...props} tabs={tabs} />}
+    </TabHost>
+  );
+}
+
+function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainProps & { tabs: Tabs }) {
   React.useContext(FigureStyle);
   const { active } = React.useContext(Motion);
   const { width, height, fontScale } = useWindowDimensions();
   const side = width >= 870 && height >= 560;
   const demoName = useBody((s) => (s.demo ? s.profile.name : ''));
-  const blocked = useBody((s) => s.blocked);
   const demo = useBody((s) => s.demo);
   const hasDraft = useBody((s) => !!s.draft);
-  const paused = useBody((s) => s.paused);
   const unsaved = useBody((s) => s.unsaved);
   const retry = useBody((s) => s.retry);
-  const risk = useBody((s) => s.risk);
   const member = useMemberLabel();
-  const [tab, setTab] = useState<Tab>('今日');
-  const [mode, setMode] = useState<Mode>('week');
-  const [meal, setMeal] = useState<Meal>();
-  // The selected preview can already be tomorrow. Midnight still needs to
-  // render the new day so that preview-only controls become available.
-  const [currentDay, setCurrentDay] = useState(today);
-  const [date, setDate] = useState(currentDay);
-  const [coach, ask] = useState(false);
-  const [notice, notify] = useState(route.params?.notice || '');
-  const pane = useRef<ScrollView>(null);
+  const {
+    tab,
+    page: { date, mode, meal },
+    sub,
+    select,
+    open,
+    paused,
+    blocked,
+    risk,
+    currentDay,
+    coach,
+    ask,
+    notice,
+    notify,
+  } = tabs;
   const mainLayer = useRef<View>(null);
   const focused = useIsFocused();
   React.useLayoutEffect(() => {
@@ -170,87 +212,21 @@ function Main({
       origin.current = null;
     }
   }, [focused, origin]);
-  const top = React.useCallback(() => pane.current?.scrollTo({ y: 0, animated: false }), []);
-  const selectDate = React.useCallback(
-    (d: string) => {
-      setDate(d);
-      top();
-    },
-    [top],
-  );
   const setup = React.useCallback(() => {
     if (!navigation.isFocused()) return;
     origin.current = active.current;
     navigation.navigate('Setup');
   }, [navigation, origin, active]);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    function sync() {
-      clearTimeout(timer);
-      const time = new Date();
-      const d = today(time);
-      if (d !== currentDay) {
-        const wasTraining = mode === 'session' && date === currentDay;
-        setCurrentDay(d);
-        if (wasTraining) {
-          setTab('今日');
-          pane.current?.scrollTo({ y: 0, animated: false });
-          if (!blocked && !paused) notify('日期已变，已按档案更新今日安排。已记的组保留在原日期。');
-        }
-        setDate(d);
-        setMode('week');
-        setMeal(undefined);
-        ask(false);
-      }
-      // Also recheck after time zone / system clock changes and on return from background.
-      const midnight = new Date(time.getFullYear(), time.getMonth(), time.getDate() + 1);
-      timer = setTimeout(sync, Math.min(15000, midnight.getTime() - time.getTime()));
-    }
-    sync();
-    const sub = AppState.addEventListener('change', sync);
-    return () => {
-      clearTimeout(timer);
-      sub.remove();
-    };
-  }, [currentDay, date, mode, blocked, paused]);
-  useEffect(() => {
-    if (!notice) return;
-    const id = setTimeout(() => notify(''), 6000);
-    return () => clearTimeout(id);
-  }, [notice]);
-  const pick = React.useCallback(
-    (t: Tab, d = today(), m: Mode = 'week', item?: Meal) => {
-      top();
-      dismissReceipt();
-      setTab(t);
-      setMode(m);
-      setMeal(item);
-      setDate(d);
-      notify('');
-    },
-    [top, dismissReceipt],
-  );
-  const train = React.useCallback(
-    (session: boolean) => {
-      pick('训练', date, session ? 'session' : 'week');
-    },
-    [pick, date],
-  );
-  const eat = React.useCallback(
-    (m?: Meal) => {
-      pick('饮食', date, 'week', date > today() ? undefined : m);
-    },
-    [pick, date],
-  );
+  const train = (session: boolean) => open('训练', date, session ? 'session' : 'week');
+  const eat = (m?: Meal) => open('饮食', date, 'week', date > today() ? undefined : m);
   const home = tab === '今日';
-  const sub = mode !== 'week' || !!meal;
   const page = mode === 'session' ? '跟练' : mode === 'history' ? '训练日志' : meal ? '记录' + meal : tab;
   const onBack = useRef<() => boolean>(() => false);
   React.useLayoutEffect(() => {
     onBack.current = () => {
       if (!navigation.isFocused()) return false;
-      if (sub) pick(tab, date);
-      else if (!home) pick('今日');
+      if (sub) open(tab, date);
+      else if (!home) select('今日');
       else return false;
       return true;
     };
@@ -260,14 +236,7 @@ function Main({
     const handle = BackHandler.addEventListener('hardwareBackPress', () => onBack.current());
     return () => handle.remove();
   }, [focused]);
-  useEffect(() => {
-    if (blocked) {
-      top();
-      dismissReceipt();
-    }
-  }, [blocked, dismissReceipt]);
-  const nav = <Nav tab={tab} pick={(t) => pick(t)} setup={setup} side={side} />;
-  const unavailable = blocked && tab !== '身体' && tab !== '我的';
+  const nav = <Nav key={currentDay + tabs.safety} tab={tab} pick={select} setup={setup} side={side} />;
   const hours = new Date().getHours();
   const hello =
     hours < 6 ? '夜深了' : hours < 11 ? '早上好' : hours < 14 ? '中午好' : hours < 18 ? '下午好' : '晚上好';
@@ -298,9 +267,11 @@ function Main({
               ]}
             >
               <View style={[row, { gap: 9, flex: 1 }]}>
-                {!side && !sub && <MemberPicker side={false} setup={setup} />}
+                {!side && !sub && (
+                  <MemberPicker key={tab + currentDay + tabs.safety} side={false} setup={setup} />
+                )}
                 {sub && (
-                  <Tap accessibilityLabel="返回" hitSlop={8} onPress={() => pick(tab, date)}>
+                  <Tap accessibilityLabel="返回" hitSlop={8} onPress={() => open(tab, date)}>
                     <ArrowLeft color={C.ink} size={22} />
                   </Tap>
                 )}
@@ -316,7 +287,7 @@ function Main({
                     <View style={[row, { gap: 5, flexWrap: 'wrap' }]}>
                       {!compact && <CalendarDays size={15} color={C.muted} />}
                       <Text style={{ fontSize: compact ? 14 : 15, color: C.muted }}>{dateText}</Text>
-                      {date !== today() && <Link label="今天" onPress={() => setDate(today())} />}
+                      {date !== today() && <Link label="今天" onPress={() => open('今日')} />}
                     </View>
                   )}
                 </View>
@@ -351,82 +322,80 @@ function Main({
               </View>
             </View>
           </View>
-          <ScrollView
-            ref={pane}
-            contentContainerStyle={{
-              paddingHorizontal: compact ? 16 : side && width >= 1200 ? 40 : 26,
-              paddingBottom: 30,
-              alignItems: 'center',
-            }}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={{ width: '100%', maxWidth: home ? 1112 : 760, gap: 14 }}>
-              {blocked && !paused && !unavailable && (
-                <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
-                  {warnings[risk ?? 'special']}
-                </Text>
-              )}
-              {unsaved && (
-                <Card>
-                  <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 15, lineHeight: 23 }}>
-                    记录尚未保存到本机，请检查存储空间。
-                    {Platform.OS === 'web' &&
-                      '如果其他窗口已更改或删除档案，请先核对。重新打开时只会显示已保存的记录。'}
+          {tabs.visited.map((name) => {
+            const visible = name === tab;
+            const unavailable = blocked && name !== '身体' && name !== '我的';
+            const gated = (paused && name !== '我的') || unavailable;
+            return (
+              <TabPane
+                key={name}
+                name={name}
+                tabs={tabs}
+                focused={focused}
+                padding={compact ? 16 : side && width >= 1200 ? 40 : 26}
+              >
+                {visible && blocked && !paused && !unavailable && (
+                  <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
+                    {warnings[risk ?? 'special']}
                   </Text>
-                  <Link label="重试保存" onPress={retry} />
-                </Card>
-              )}
-              {notice !== '' && (
-                <Tap
-                  style={[between, { backgroundColor: C.pale, padding: 14, borderRadius: 14 }]}
-                  onPress={() => notify('')}
-                >
-                  <Hint style={{ flex: 1, color: C.blue }}>{notice}</Hint>
-                  <X size={17} color={C.blue} />
-                </Tap>
-              )}
-              {home &&
-                !demo &&
-                !blocked &&
-                !paused &&
-                receipt &&
-                receipt.date === date &&
-                date === today() && (
-                  <ProfileReceiptCard receipt={receipt} close={dismissReceipt} unsaved={unsaved} />
                 )}
-              {paused && tab !== '我的' ? (
-                <Card>
-                  <Title>已暂停使用健康档案</Title>
-                  <Link label="去隐私设置" onPress={() => pick('我的')} />
-                </Card>
-              ) : unavailable ? (
-                <StopNotice setup={setup} />
-              ) : home ? (
-                <TodayScreen
-                  date={date}
-                  setDate={selectDate}
-                  currentDay={currentDay}
-                  train={train}
-                  eat={eat}
-                  setup={setup}
-                />
-              ) : tab === '训练' ? (
-                <TrainingScreen mode={mode} date={date} onMode={(m, d) => pick('训练', d, m)} />
-              ) : tab === '饮食' ? (
-                <FoodPage date={date} meal={meal} onMeal={eat} onDate={setDate} />
-              ) : tab === '身体' ? (
-                <BodyScreen onEditProfile={setup} />
-              ) : (
-                <ProfileScreen setup={setup} />
-              )}
-              {!paused && tab !== '我的' && !unavailable && (
-                <Text style={{ color: C.muted, textAlign: 'center', fontSize: 15, marginTop: 4 }}>
-                  {demo ? '示例记录仅本次有效 · ' : ''}非医疗建议
-                </Text>
-              )}
-            </View>
-          </ScrollView>
-          {coach && (
+                {visible && unsaved && (
+                  <Card>
+                    <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 15, lineHeight: 23 }}>
+                      记录尚未保存到本机，请检查存储空间。
+                      {Platform.OS === 'web' &&
+                        '如果其他窗口已更改或删除档案，请先核对。重新打开时只会显示已保存的记录。'}
+                    </Text>
+                    <Link label="重试保存" onPress={retry} />
+                  </Card>
+                )}
+                {visible && notice !== '' && (
+                  <Tap
+                    style={[between, { backgroundColor: C.pale, padding: 14, borderRadius: 14 }]}
+                    onPress={() => notify('')}
+                  >
+                    <Hint style={{ flex: 1, color: C.blue }}>{notice}</Hint>
+                    <X size={17} color={C.blue} />
+                  </Tap>
+                )}
+                {visible &&
+                  home &&
+                  !demo &&
+                  !blocked &&
+                  !paused &&
+                  receipt &&
+                  receipt.date === date &&
+                  date === today() && (
+                    <ProfileReceiptCard receipt={receipt} close={dismissReceipt} unsaved={unsaved} />
+                  )}
+                {gated ? (
+                  visible &&
+                  (paused ? (
+                    <Card>
+                      <Title>已暂停使用健康档案</Title>
+                      <Link label="去隐私设置" onPress={() => open('我的')} />
+                    </Card>
+                  ) : (
+                    <StopNotice setup={setup} />
+                  ))
+                ) : (
+                  <Content
+                    tab={name}
+                    page={tabs.pages[name]!}
+                    currentDay={currentDay}
+                    open={open}
+                    setup={setup}
+                  />
+                )}
+                {!gated && name !== '我的' && (
+                  <Text style={{ color: C.muted, textAlign: 'center', fontSize: 15, marginTop: 4 }}>
+                    {demo ? '示例记录仅本次有效 · ' : ''}非医疗建议
+                  </Text>
+                )}
+              </TabPane>
+            );
+          })}
+          {coach && !paused && focused && (
             <Coach
               page={page}
               date={date}
