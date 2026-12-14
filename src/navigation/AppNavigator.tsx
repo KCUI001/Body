@@ -433,7 +433,6 @@ export default function AppNavigator() {
 // entered meal across members. Editing the active member keeps the same key.
 function MemberSession() {
   const demo = useBody((s) => s.demo);
-  const hasDraft = useBody((s) => !!s.draft);
   const legacy = useBody((s) => s.legacy);
   const adding = useBody((s) => s.adding);
   const [entry, setEntry] = useState(adding ? 'setup' : demo ? 'welcome' : 'main');
@@ -458,11 +457,7 @@ function MemberSession() {
         <Stack.Screen
           name="Main"
           initialParams={{
-            notice: legacy
-              ? '找到旧版档案，点「继续填写」可核对并沿用。'
-              : hasDraft && demo
-                ? '上次填写的档案已保存，可以继续填写。'
-                : '',
+            notice: legacy ? '找到旧版档案，点「继续填写」可核对并沿用。' : '',
           }}
         >
           {(props) => <Main {...props} origin={origin} receipt={receipt} dismissReceipt={dismissReceipt} />}
