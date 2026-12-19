@@ -92,6 +92,56 @@ function membersOf(rows: Header[]) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+// Bind the temporary key to this tab's history entry. A navigation (including
+// opening a copy of this tab) must not be able to claim a reload's receipt.
+type Publication = { id: string; epoch: string; before: string; after: string };
+const isRevision = (value: unknown) => typeof value === 'string' && /^[a-z0-9]+-[a-z0-9]+$/.test(value);
+function validPublication({ id, epoch, before, after }: Publication) {
+  return (
+    validId(id) &&
+    (epoch === '' || /^\d+(-\d+){3}$/.test(epoch)) &&
+    before !== after &&
+    isRevision(before) &&
+    isRevision(after)
+  );
+}
+
+function reloadSlot() {
+  const navigation = (
+    window as Window & {
+      navigation?: {
+        currentEntry?: { key: string };
+        activation?: { navigationType: string; from?: { key: string } };
+      };
+    }
+  ).navigation;
+  const entry = navigation?.currentEntry?.key;
+  if (!entry) return;
+  const activation = navigation.activation;
+  return {
+    key: '@body:publication:' + entry,
+    reload: activation?.navigationType === 'reload' && activation.from?.key === entry,
+  };
+}
+
+function takePublication(): Publication | undefined {
+  try {
+    const slot = reloadSlot();
+    if (!slot) return;
+    const raw = sessionStorage.getItem(slot.key);
+    if (raw === null) return;
+    sessionStorage.removeItem(slot.key);
+    if (!slot.reload) return;
+    const value = JSON.parse(raw);
+    if (!Array.isArray(value) || value.length !== 4 || !value.every((v) => typeof v === 'string')) return;
+    const [id, epoch, before, after] = value;
+    const receipt = { id, epoch, before, after };
+    if (validPublication(receipt)) return receipt;
+  } catch {
+    // Storage can be unavailable. Keep the ordinary version checks in force.
+  }
+}
+
 // A browser may cache localStorage separately in each renderer. Only one
 // connection may publish. A database upgrade revokes the previous writer
 // and drains its transactions before the next tab can take over. Opening
@@ -106,17 +156,28 @@ function browserWriter() {
   let seen: string | undefined;
   let token = '';
   let outstanding = new Set<IDBValidKey>();
+  let pending: Publication | undefined;
 
   function close() {
+    pending = undefined;
     connection?.close();
     connection = undefined;
     owner = false;
   }
 
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
     // A crashed writer may leave the flag set. An upgrade can always
     // reclaim it. No profile or draft is copied to the coordination store.
     if (connection && owner) {
+      if (!event.persisted && pending && validPublication(pending)) {
+        try {
+          const slot = reloadSlot();
+          const { id, epoch, before, after } = pending;
+          if (slot) sessionStorage.setItem(slot.key, JSON.stringify([id, epoch, before, after]));
+        } catch {
+          // Never delay the publication or lock release for a reload.
+        }
+      }
       const tx = connection.transaction('mutex', 'readwrite');
       tx.objectStore('mutex').delete(1);
       tx.commit?.();
@@ -219,6 +280,38 @@ function browserWriter() {
       await acquire(false);
       return token.split(':')[1];
     },
+    // Acquire normally, then hold the same connection across the regular
+    // full member read. A receipt can only advance the exact predecessor.
+    async resume(publication: Publication) {
+      const previous = publication.epoch + ':' + publication.before;
+      if (token !== previous) return;
+      const db = await acquire(false);
+      if (token !== previous) return;
+      const next = publication.epoch + ':' + publication.after;
+      const held = () => db === connection && owner && token === previous;
+      return () =>
+        new Promise<void>((resolve, reject) => {
+          if (!held()) throw Error('Writer released');
+          const tx = db.transaction('mutex', 'readwrite');
+          const store = tx.objectStore('mutex');
+          const taken = store.get(1);
+          const read = store.get(0);
+          read.onsuccess = () => {
+            if (!held() || taken.result !== true || read.result !== previous) return tx.abort();
+            store.put(next, 0);
+            const verify = store.get(0);
+            verify.onsuccess = () => {
+              if (!held() || verify.result !== next) tx.abort();
+            };
+          };
+          tx.onabort = () => reject(Error('Cannot confirm publication'));
+          tx.oncomplete = () => {
+            if (!held()) return reject(Error('Writer released'));
+            token = seen = next;
+            resolve();
+          };
+        });
+    },
     // Queue authorization before publishing. The localStorage commit and
     // readback run in this turn's microtasks, while the transaction is active.
     // On success cancel the proof in the SAME transaction. An interruption
@@ -256,16 +349,34 @@ function browserWriter() {
         };
       });
     },
-    record(revision?: string) {
+    record(revision?: string, member?: string, previous?: string) {
       // AsyncStorage on web settles in microtasks. Queue the token as
       // soon as the manifest is published, even if later cleanup fails.
       if (!connection || !owner) throw Error('Writer released');
       const tx = connection.transaction('mutex', 'readwrite');
       // With no verifiable reply, neither revision is authoritative. Use
       // the same fresh epoch as a transition to invalidate stale editors.
-      const next = revision ? token.split(':')[0] + ':' + revision : nonce();
+      const [epoch, prior] = token.split(':');
+      const next = revision ? epoch + ':' + revision : nonce();
       tx.objectStore('mutex').put(next, 0);
       tx.commit?.();
+      // Local publication is synchronous. The coordination write may still
+      // be queued behind a reader when this document disappears. Track only
+      // the gap since the last acknowledged version of this same member.
+      if (member && revision && prior && previous === prior) {
+        if (pending?.id === member && pending.epoch === epoch && pending.after === prior)
+          pending.after = revision;
+        else pending = { id: member, epoch, before: prior, after: revision };
+        const chain = pending;
+        tx.oncomplete = () => {
+          if (pending !== chain) return;
+          if (pending.after === revision) pending = undefined;
+          else pending.before = revision;
+        };
+        tx.onabort = () => {
+          if (pending === chain) pending = undefined;
+        };
+      } else pending = undefined;
       token = seen = next;
     },
   };
@@ -408,7 +519,8 @@ export function createFamilyStore(storage: Storage) {
         }
       },
       published(raw) {
-        const { data, revision } = JSON.parse(raw);
+        const { data, revision, paused, privacyRevision } = JSON.parse(raw);
+        const previous = writer && data && paused === false && rows[0]?.id === id && JSON.parse(rows[0].raw);
         ownRevision = revision;
         rows = [
           { id, order, raw, name: data ? data.profile.name : null, avatarId: data?.profile.avatarId },
@@ -416,7 +528,11 @@ export function createFamilyStore(storage: Storage) {
         ];
         old = null;
         if (data) legacy = null;
-        writer?.record(revision);
+        const prior =
+          previous?.data && previous.paused === false && previous.privacyRevision === privacyRevision
+            ? previous.revision
+            : undefined;
+        writer?.record(revision, id, prior);
       },
     });
   }
@@ -428,6 +544,7 @@ export function createFamilyStore(storage: Storage) {
   let pending: string | null = null;
 
   async function open() {
+    const publication = writer && takePublication();
     // If the coordinator store is unavailable we can still open the current
     // profile, but cannot safely publish any changes.
     await writer?.open().catch(() => {});
@@ -458,8 +575,32 @@ export function createFamilyStore(storage: Storage) {
     }
     const id = rows[0]?.id ?? firstId;
     const store = slot(id, rows[0]?.order || 1);
+    const candidate = publication && publication.id === rows[0]?.id && JSON.parse(rows[0].raw);
+    const confirm =
+      writer &&
+      publication &&
+      candidate?.data &&
+      candidate.member?.id === id &&
+      candidate.paused === false &&
+      (candidate.privacyRevision === undefined || isRevision(candidate.privacyRevision)) &&
+      candidate.revision === publication.after &&
+      candidate.privacyRevision !== publication.after
+        ? await writer.resume(publication).catch(() => undefined)
+        : undefined;
     const saved = await store.read();
     await check();
+    if (
+      confirm &&
+      saved?.version === 3 &&
+      saved.data &&
+      saved.paused === false &&
+      saved.privacyRevision === candidate.privacyRevision &&
+      saved.revision === candidate.revision
+    ) {
+      // On any failure the normal conflict check in publish() stays in force.
+      await confirm().catch(() => {});
+      await check();
+    }
     if (saved?.version === 3 && (keys.includes(replacementKey(id)) || keys.includes(replacementProof(id)))) {
       try {
         const revision = await writer?.edit();
