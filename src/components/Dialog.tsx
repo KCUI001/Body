@@ -5,7 +5,7 @@ import { EASE_OUT, Motion, nativeDriver } from './Motion';
 
 // Keep the native window mounted until the exit finishes. A second tap/back must
 // never submit the same record twice or steal the pending navigation action.
-export function useDialog(onClosed: () => void) {
+export function useDialog(onClosed: () => void, { submitDuration = 130 }: { submitDuration?: number } = {}) {
   const { reduced } = useContext(Motion);
   const [progress] = useState(() => new Animated.Value(0));
   const [closing, setClosing] = useState(false);
@@ -24,7 +24,7 @@ export function useDialog(onClosed: () => void) {
       complete();
     }
   }, [progress, reduced]);
-  function play(open: boolean, done?: () => void) {
+  function play(open: boolean, duration: number, done?: () => void) {
     pending.current = done;
     const toValue = open ? 1 : 0;
     if (reduced) {
@@ -34,7 +34,7 @@ export function useDialog(onClosed: () => void) {
     }
     Animated.timing(progress, {
       toValue,
-      duration: open ? 180 : 130,
+      duration,
       easing: EASE_OUT,
       useNativeDriver: nativeDriver,
       isInteraction: false,
@@ -45,7 +45,7 @@ export function useDialog(onClosed: () => void) {
   function show() {
     if (shown.current || leaving.current) return;
     shown.current = true;
-    play(true);
+    play(true, 180);
   }
   function dismiss(after?: () => void, commit?: () => void) {
     if (leaving.current) return;
@@ -54,7 +54,7 @@ export function useDialog(onClosed: () => void) {
     commit?.();
     setClosing(true);
     Keyboard.dismiss();
-    play(false, () => {
+    play(false, commit ? submitDuration : 130, () => {
       onClosed();
       after?.();
     });

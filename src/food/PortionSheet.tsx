@@ -26,7 +26,8 @@ export function PortionSheet({ date, selection, close, saved }: Props) {
   const food = useBody((s) => s.food);
   const profile = useBody((s) => s.profile);
   const patch = useBody((s) => s.patch);
-  const motion = useDialog(close);
+  // Keep the submit lock through the shorter exit. Back and cancel use the normal timing.
+  const motion = useDialog(close, { submitDuration: 70 });
   const [showSource, setShowSource] = useState(false);
   const { meal, item, index } = selection;
   const [entries] = useState(() => food.log[date]?.[meal] ?? []);

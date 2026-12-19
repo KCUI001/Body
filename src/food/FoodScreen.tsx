@@ -16,7 +16,7 @@ import { targetsFor } from '../utils/calculations';
 import { Bowl } from '../components/Bowl';
 import { between, Button, Card, C, figures, fieldStyle, Hint, Link, row, Tap } from '../ui';
 import type { Macros } from '../types';
-import { conflict, meals, searchFoods, totals, type Order, type Meal } from './model';
+import { conflict, meals, searchFoods, totals, type FoodData, type Order, type Meal } from './model';
 import { mealDisplay, nutrients } from './nutritionDisplay';
 import { PortionSheet, type Selection } from './PortionSheet';
 
@@ -237,7 +237,37 @@ function DayLog({ date, onDate, rest, targets, onMeal }: Props) {
 const pageSize = 16;
 
 function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
-  const food = useBody((s) => s.food);
+  // Keep the covered list stable while the sheet opens and while the write
+  // updates the log. Cancelling resumes live results without losing the query.
+  const [choice, setChoice] = useState<{ selection: Selection; food: FoodData }>();
+  const food = useBody((s) => choice?.food ?? s.food);
+  const select = React.useCallback((selection: Selection) => setChoice({ selection, food }), [food]);
+  return (
+    <Card>
+      <LibraryContent date={date} meal={meal} food={food} select={select} />
+      {choice && (
+        <PortionSheet
+          date={date}
+          selection={choice.selection}
+          close={() => setChoice(undefined)}
+          saved={() => onMeal()}
+        />
+      )}
+    </Card>
+  );
+}
+
+const LibraryContent = React.memo(function LibraryContent({
+  date,
+  meal,
+  food,
+  select,
+}: {
+  date: string;
+  meal: Meal;
+  food: FoodData;
+  select: (selection: Selection) => void;
+}) {
   const profile = useBody((s) => s.profile);
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState<Order>('常用');
@@ -246,10 +276,9 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
     setQuery(text);
     setLimit(pageSize);
   }
-  const [selection, setSelection] = useState<Selection>();
   const results = useMemo(() => searchFoods(food, profile, query, order), [food, profile, query, order]);
   return (
-    <Card>
+    <>
       {date !== today() && (
         <Text style={s.heading}>
           补记 {date} {meal}
@@ -273,7 +302,7 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
             </Tap>
           )}
         </View>
-        <Link label="新建食物" onPress={() => setSelection({ meal, name: query.trim() })} />
+        <Link label="新建食物" onPress={() => select({ meal, name: query.trim() })} />
       </View>
       <View style={[row, { flexWrap: 'wrap', gap: 4 }]}>
         {orders.map((kind) => (
@@ -310,7 +339,7 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
             <Tap
               key={item.id}
               style={[row, s.divider, { minHeight: 70, paddingVertical: 12, gap: 10 }]}
-              onPress={() => setSelection({ meal, item })}
+              onPress={() => select({ meal, item })}
             >
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={s.heading}>{item.name}</Text>
@@ -327,17 +356,9 @@ function Library({ date, meal, onMeal }: Props & { meal: Meal }) {
       {results.length > limit && (
         <Button variant="soft" label="显示更多食物" onPress={() => setLimit((n) => n + pageSize)} />
       )}
-      {selection && (
-        <PortionSheet
-          date={date}
-          selection={selection}
-          close={() => setSelection(undefined)}
-          saved={() => onMeal()}
-        />
-      )}
-    </Card>
+    </>
   );
-}
+});
 
 export default function FoodScreen(props: Props) {
   return props.meal && props.date <= today() ? (
