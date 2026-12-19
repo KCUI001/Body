@@ -51,17 +51,22 @@ function useTabs(initialNotice: string, dismissReceipt: () => void) {
       const now = today();
       const source = selected.current;
       const preview = source === '今日' && target === '饮食' && date > now;
-      setPages((old) => ({
-        ...old,
-        ...(preview && { 今日: root(now) }),
-        [target]: {
-          date,
-          mode,
-          meal,
-          revision: (old[target]?.revision ?? 0) + 1,
-          restoreRoot: target === source && mode === 'week' && !meal && isSubpage(old[source]!),
-        },
-      }));
+      const resume = source === '今日' && target === '训练' && mode === 'session' && date === now;
+      setPages((old) => {
+        // Like selecting the tab, resume the mounted editor without changing its revision.
+        if (resume && old.训练?.mode === 'session' && old.训练.date === date) return old;
+        return {
+          ...old,
+          ...(preview && { 今日: root(now) }),
+          [target]: {
+            date,
+            mode,
+            meal,
+            revision: (old[target]?.revision ?? 0) + 1,
+            restoreRoot: target === source && mode === 'week' && !meal && isSubpage(old[source]!),
+          },
+        };
+      });
       setTab(target);
     },
     [leave],

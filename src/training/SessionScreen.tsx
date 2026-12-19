@@ -11,6 +11,7 @@ import {
   finishTraining,
   getSession,
   pending,
+  planKey,
   recordSet,
   replaceCurrent,
   skipRest,
@@ -37,6 +38,8 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   const training = useBody((s) => s.training);
   const patch = useBody((s) => s.patch);
   const blocked = useBody((s) => s.blocked);
+  // Recheck the local day on return even if the clock jumped between tab host checks.
+  const active = React.useContext(TabActive);
   const compact = useWindowDimensions().height < 640;
   const [ending, setEnding] = useState(false);
   const [planOpen, setPlanOpen] = useState(() => date !== today());
@@ -167,7 +170,8 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
           </View>
           {!!session.note && <Hint>{session.note}</Hint>}
           <SetEditor
-            key={session.done + current.exercise.name}
+            key={[planKey(profile), session.done, current.exercise.name, current.index].join(':')}
+            active={active}
             exercise={current.exercise}
             restUntil={log?.restUntil ?? 0}
             previousKg={
@@ -235,6 +239,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
 }
 
 function SetEditor({
+  active,
   exercise: x,
   restUntil,
   previousKg,
@@ -242,6 +247,7 @@ function SetEditor({
   onSwap,
   onRecord,
 }: {
+  active: boolean;
   exercise: Exercise;
   restUntil: number;
   previousKg: number;
@@ -253,7 +259,6 @@ function SetEditor({
   const [reps, setReps] = useState(String(x.reps));
   const [kg, setKg] = useState(String(previousKg));
   const [swap, setSwap] = useState(false);
-  const active = React.useContext(TabActive);
   const resting = restUntil > now;
   const seconds = Math.ceil((restUntil - now) / 1000);
   useEffect(() => {

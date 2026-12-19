@@ -74,7 +74,7 @@ const schedule = [
   [0, 1, 2, 3, 4, 5, 6],
 ];
 
-function planKey(p: Profile) {
+export function planKey(p: Profile) {
   return [
     p.start,
     p.goal,
