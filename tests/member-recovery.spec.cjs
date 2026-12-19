@@ -243,6 +243,79 @@ const authorization = (page, id) =>
     id,
   );
 
+for (const locks of [false, true]) {
+  test(
+    'A1 删除交接 • 旧页在撤销写权时打卡不能中断删除' + (locks ? '' : '（无 Web Locks）'),
+    async ({ page, context }) => {
+      if (!locks)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+      await family(page, false);
+      const before = await raw(page);
+      verifyFirst(before);
+      const key = Object.keys(before).find((k) => /^@body:member:[^:]+$/.test(k));
+      const { member, parts } = JSON.parse(before[key]);
+      const [weight] = Object.values(parts).flat();
+      expect(Object.values(JSON.parse(before[weight]))).toEqual([{ weight: 62 }]);
+      const kept = { ...before };
+      delete kept[key];
+      delete kept[weight];
+
+      const other = await context.newPage();
+      // Observe the real connection. Trigger the competing edit from the
+      // upgrade event itself, independent of renderer speed and click offsets.
+      await other.addInitScript(() => {
+        const open = IDBFactory.prototype.open;
+        window.upgrades = [];
+        IDBFactory.prototype.open = function (name, version) {
+          const request = open.apply(this, arguments);
+          if (name === 'body-publication-lock') {
+            if (version) window.upgrades.push(version);
+            request.addEventListener('success', () => {
+              window.publicationDB = request.result;
+            });
+          }
+          return request;
+        };
+      });
+      await other.goto('/');
+      await active(other, '虚构乙');
+      await other.getByRole('checkbox', { name: '饮水' }).evaluate((el) => {
+        window.publicationDB.addEventListener(
+          'versionchange',
+          (event) => {
+            window.deletionVersion = event.newVersion;
+            el.click();
+          },
+          { once: true },
+        );
+      });
+      await mine(page);
+      await press(page, '删除当前档案');
+      await press(page, '确认永久删除');
+      await expect(button(other, '重试保存')).toBeVisible();
+      await active(page, '虚构甲');
+      await press(other, '重试保存');
+      await expect(button(other, '重试保存')).toBeVisible();
+      const { deletion, upgrades } = await other.evaluate(() => ({
+        deletion: window.deletionVersion,
+        upgrades: window.upgrades,
+      }));
+      expect(deletion).toBeGreaterThan(1);
+      expect(upgrades.filter((v) => v > deletion)).toEqual([]);
+      for (const p of [page, other]) {
+        expect(await raw(p)).toEqual(kept);
+        expect(await authorization(p, member.id)).toBeUndefined();
+      }
+      await Promise.all([page.reload(), other.reload()]);
+      for (const p of [page, other]) {
+        await active(p, '虚构甲');
+        expect(await raw(p)).toEqual(kept);
+        expect(await authorization(p, member.id)).toBeUndefined();
+      }
+    },
+  );
+}
+
 for (const mode of ['正常保存', '原页重试', '甲关页', '乙关页']) {
   test('A1 更新体重 • ' + mode + '，永久删除后连开两次逐键核对', async ({ page, context }) => {
     const second = mode === '乙关页';

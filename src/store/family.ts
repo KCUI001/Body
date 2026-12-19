@@ -254,6 +254,8 @@ function browserWriter() {
     });
   }
 
+  const sameEpoch = () => token.split(':')[0] === seen?.split(':')[0];
+
   async function acquire(transition: boolean) {
     if (seen === undefined) throw Error('Cannot verify family version');
     let db = connection ?? (await connect());
@@ -261,11 +263,14 @@ function browserWriter() {
     // upgrader owns it. The loser can ask for the next turn for an edit,
     // never for a stale switch or deletion.
     for (let attempt = 0; attempt < (transition ? 1 : 3) && (transition || !owner); attempt++) {
+      // Even requesting an upgrade revokes the current writer. A reconnect
+      // or a lost upgrade race may already have revealed a new generation.
+      // Don't interrupt its deletion between confirming and retiring shards.
+      if (!sameEpoch()) break;
       close();
       db = await connect(db.version + 1, transition);
     }
-    if (!owner || db !== connection || token.split(':')[0] !== seen.split(':')[0])
-      throw Error('Family changed in another session');
+    if (!owner || db !== connection || !sameEpoch()) throw Error('Family changed in another session');
     return db;
   }
 
