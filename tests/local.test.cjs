@@ -163,6 +163,41 @@ test('分月存储 • 写入分片时另一标签页删除已有档案，不得
   assert.equal(map.size, 0);
 });
 
+test('A1 替换 • 自定义食物多片部分拒删，两次重开只补清未完成的旧片', async () => {
+  const { storage, store, map } = fake();
+  const initial = sample();
+  const food = initial.data.food;
+  food.custom = Array.from({ length: 3000 }, (_, i) => ({ ...food.log[day].早餐[0].food, name: '样品' + i }));
+  await store.save(initial);
+  const { custom, ...unchanged } = JSON.parse(map.get(head)).parts;
+  assert.ok(custom.length > 1);
+  const [blocked] = custom;
+  const staged = head + ':part:1-staged:9';
+  map.set(staged, '其他写者暂存');
+  const before = new Map(map);
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    await remove(keys.filter((key) => key !== blocked));
+    if (keys.includes(blocked)) throw Error('interrupted');
+  };
+  const next = { ...initial.data, food: { ...food, custom: [] } };
+  await assert.rejects(store.save({ ...initial, data: next }), /interrupted/);
+  assert.deepEqual(JSON.parse(map.get(head)).parts, unchanged);
+  assert.equal(map.get(blocked), before.get(blocked));
+  assert.ok(custom.slice(1).every((k) => !map.has(k)));
+  const interrupted = new Map(map);
+  assert.deepEqual((await createLocalStore(storage).read()).data, next);
+  assert.deepEqual(map, interrupted);
+  storage.multiRemove = remove;
+  const reopened = createLocalStore(storage);
+  assert.deepEqual((await reopened.read()).data, next);
+  const kept = new Map([...before].filter(([key]) => !custom.includes(key)));
+  kept.set(head, map.get(head));
+  assert.deepEqual(map, kept);
+  await reopened.erase('member');
+  assert.deepEqual(map, new Map([[staged, before.get(staged)]]));
+});
+
 test('分月存储 • 迁移提交前另一标签页删除档案，不得重新写回', async () => {
   const { map, storage, store } = fake();
   const s = sample();

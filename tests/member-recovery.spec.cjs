@@ -195,7 +195,7 @@ test('A1 返修 • 草稿已删但无法读回时只提示核对，旧窗口不
   await expect(page.getByLabel('称呼', { exact: true })).toHaveValue('');
 });
 
-async function family(page) {
+async function family(page, switchBack = true) {
   await setup(page);
   await press(page, '生成我的计划');
   await press(page, '切换档案，当前为虚构甲');
@@ -205,6 +205,7 @@ async function family(page) {
   await page.getByLabel('体重', { exact: true }).fill('62');
   for (let step = 0; step < 4; step++) await press(page, '下一步');
   await press(page, '完成家人建档');
+  if (!switchBack) return active(page, '虚构乙');
   await press(page, '切换档案，当前为虚构乙');
   await press(page, '切换到虚构甲');
   await active(page, '虚构甲');
@@ -241,6 +242,160 @@ const authorization = (page, id) =>
       }),
     id,
   );
+
+for (const mode of ['正常保存', '原页重试', '甲关页', '乙关页']) {
+  test('A1 更新体重 • ' + mode + '，永久删除后连开两次逐键核对', async ({ page, context }) => {
+    const second = mode === '乙关页';
+    const fail = mode !== '正常保存';
+    if (second) await family(page, false);
+    else {
+      await setup(page);
+      await press(page, '生成我的计划');
+      await active(page, '虚构甲');
+    }
+    const before = await raw(page);
+    verifyFirst(before);
+    const key = second ? Object.keys(before).find((k) => /^@body:member:[^:]+$/.test(k)) : head;
+    const { member, parts } = JSON.parse(before[key]);
+    const [old] = Object.values(parts).flat();
+    const [day] = Object.keys(JSON.parse(before[old]));
+    expect(JSON.parse(before[old])).toEqual({ [day]: { weight: second ? 62 : 67 } });
+    const kept = Object.fromEntries(Object.entries(before).filter(([k]) => k !== key && k !== old));
+    await page.getByRole('tab', { name: '身体', exact: true }).click();
+    await page.getByText('记数据', { exact: true }).first().click();
+    await page.getByLabel('体重，单位 kg').fill('68.5');
+    if (fail)
+      await page.evaluate(
+        ([key, old]) => {
+          const remove = Storage.prototype.removeItem;
+          Storage.prototype.removeItem = function (k) {
+            if (k !== old) return remove.call(this, k);
+            Storage.prototype.removeItem = remove;
+            window.atRefusal = localStorage.getItem(key);
+            throw Error('refused once');
+          };
+        },
+        [key, old],
+      );
+    await page.getByText('保存记录', { exact: true }).first().click();
+    if (second) await press(page, '确认数值并保存');
+    await expect(page.getByTestId('dialog-panel')).toHaveCount(0);
+    if (fail) await expect(button(page, '重试保存')).toBeVisible();
+    else await expect.poll(async () => (await raw(page))[old]).toBeUndefined();
+    const updated = await raw(page);
+    const [current] = Object.values(JSON.parse(updated[key]).parts).flat();
+    expect(current).not.toBe(old);
+    expect(JSON.parse(updated[current])).toEqual({ [day]: { weight: 68.5 } });
+    if (fail) {
+      expect(await page.evaluate(() => window.atRefusal)).toBe(updated[key]);
+      expect(updated[old]).toBe(before[old]);
+    }
+    if (mode === '原页重试') {
+      await press(page, '重试保存');
+      await expect(button(page, '重试保存')).toHaveCount(0);
+      expect((await raw(page))[old]).toBeUndefined();
+    }
+    await page.close();
+    const fresh = await context.newPage();
+    await fresh.goto('/');
+    await active(fresh, second ? '虚构乙' : '虚构甲');
+    const reopened = await raw(fresh);
+    const [live] = Object.values(JSON.parse(reopened[key]).parts).flat();
+    expect(reopened[live]).toBe(updated[current]);
+    expect(await authorization(fresh, 'replacing:' + member.id)).toBeUndefined();
+    await mine(fresh);
+    await press(fresh, '删除当前档案');
+    await press(fresh, '确认永久删除');
+    const destination = (p) => (second ? active(p, '虚构甲') : expect(button(p, '开始建档')).toBeVisible());
+    await destination(fresh);
+    const removed = await raw(fresh);
+    await fresh.close();
+    const check = await context.newPage();
+    await check.goto('/');
+    for (let i = 0; i < 2; i++) {
+      if (i) await check.reload();
+      await destination(check);
+      expect.soft(await raw(check)).toEqual(kept);
+      expect(await authorization(check, member.id)).toBeUndefined();
+      expect(await authorization(check, 'replacing:' + member.id)).toBeUndefined();
+    }
+    expect(removed).toEqual(kept);
+    expect(reopened[old]).toBeUndefined();
+  });
+}
+
+test('A1 更新饮水 • 再次中断、旧页与伪造清单均不影响新记录及暂存', async ({ page, context }) => {
+  await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+  await setup(page);
+  await press(page, '生成我的计划');
+  await active(page, '虚构甲');
+  const water = (p) => p.getByRole('checkbox', { name: '饮水' });
+  const staged = head + ':part:1-staged:0';
+  const key = '@body:replacing:default';
+  const proof = (p) => authorization(p, 'replacing:default');
+  await page.evaluate((k) => localStorage.setItem(k, '其他暂存'), staged);
+  await water(page).click();
+  const before = await raw(page);
+  const { parts, revision } = JSON.parse(before[head]);
+  const habit = Object.keys(parts).find((k) => k.startsWith('habits:'));
+  const [old] = parts[habit];
+  expect(Object.values(JSON.parse(before[old]))).toEqual([{ 饮水: true }]);
+  const stale = await context.newPage();
+  await stale.goto('/');
+  await expect(water(stale)).toBeChecked();
+  await pinReads(stale, before);
+  await page.evaluate(refuseShards, [old]);
+  await water(page).click();
+  await expect(button(page, '重试保存')).toBeVisible();
+  const pending = await raw(page);
+  const next = JSON.parse(pending[head]);
+  const [live] = next.parts[habit];
+  expect(Object.values(JSON.parse(pending[live]))).toEqual([{ 饮水: false }]);
+  expect(pending[old]).toBe(before[old]);
+  expect(JSON.parse(pending[key])).toEqual([
+    'default',
+    revision,
+    next.revision,
+    old.slice((head + ':part:').length),
+  ]);
+  expect(await proof(page)).toBe(pending[key]);
+  await page.close();
+  const busy = await context.newPage();
+  await busy.addInitScript(refuseShards, [old]);
+  await busy.goto('/');
+  await active(busy, '虚构甲');
+  await expect(water(busy)).not.toBeChecked();
+  expect(await busy.evaluate(() => window.blocked)).toEqual([old]);
+  await stale.getByRole('checkbox', { name: '拉伸' }).click();
+  await expect(button(stale, '重试保存')).toBeVisible();
+  expect(await raw(busy)).toEqual(pending);
+  await stale.close();
+  const forged = JSON.stringify(['default', revision, next.revision, '1-staged:0']);
+  await busy.evaluate(([key, value]) => localStorage.setItem(key, value), [key, forged]);
+  await busy.close();
+  const fresh = await context.newPage();
+  await fresh.goto('/');
+  await active(fresh, '虚构甲');
+  await mine(fresh);
+  await press(fresh, '删除当前档案');
+  await press(fresh, '确认永久删除');
+  await expect(fresh.getByText(/未能删除/)).toBeVisible();
+  expect(await raw(fresh)).toEqual({ ...pending, [key]: forged });
+  expect(await proof(fresh)).toBe(pending[key]);
+  await fresh.evaluate(([key, value]) => localStorage.setItem(key, value), [key, pending[key]]);
+  await fresh.reload();
+  await active(fresh, '虚构甲');
+  const kept = { ...pending };
+  delete kept[key];
+  delete kept[old];
+  expect(await raw(fresh)).toEqual(kept);
+  expect(await proof(fresh)).toBeUndefined();
+  await mine(fresh);
+  await press(fresh, '删除当前档案');
+  await press(fresh, '确认永久删除');
+  await expect(button(fresh, '开始建档')).toBeVisible();
+  expect(await raw(fresh)).toEqual({ ...extra, [staged]: '其他暂存' });
+});
 
 for (const target of ['甲', '乙', '最后一人']) {
   test('A1 中断 • ' + target + '分片拒删后关页，重开两次核对全部键', async ({ page, context }) => {

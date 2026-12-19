@@ -19,11 +19,21 @@ export const oldKey = '@body:local:v2';
 export const firstId = 'default';
 export const memberPrefix = '@body:member:';
 export const headFor = (id: string) => (id === firstId ? '@body:local:v3' : memberPrefix + id);
+export const replacementKey = (id: string) => '@body:replacing:' + id;
+export const replacementProof = (id: string) => '@body:confirmed:replacing:' + id;
+export const validId = (id: string) => id === firstId || /^m[a-z0-9]+-[a-z0-9]+$/.test(id);
+const validRevision = (v: unknown) => typeof v === 'string' && /^[a-z0-9]+-[a-z0-9]+$/.test(v);
 type Slot = {
   id: string;
   order: number;
   check: (phase?: 'publish') => Promise<void>;
   authorizeRemoval: (raw: string) => Promise<SettleRemoval | undefined>;
+  writer?: {
+    hasProof: (key: string) => boolean;
+    stageProof: (key: string, value: string) => () => void;
+    proof: (key: string, value?: string | null) => Promise<string | undefined>;
+  };
+  checkReferences: (keys: string[]) => void;
   uncertain: () => void;
   published: (json: string) => void;
 };
@@ -211,10 +221,117 @@ function checkOldDraft(raw: string | null) {
   if (old?.version !== 2 || old.data || !old.draft) throw Error('Conflicting Body fallback');
 }
 
+// Receipts only name immutable shards in one member's namespace. Never accept
+// arbitrary storage keys or use a prefix search to infer previous ownership.
+export function receiptParts(id: string, owner: unknown, revision: unknown, suffixes: unknown[]) {
+  if (
+    owner !== id ||
+    !validId(id) ||
+    !validRevision(revision) ||
+    !suffixes.length ||
+    new Set(suffixes).size !== suffixes.length ||
+    suffixes.some((k) => typeof k !== 'string' || !/^[a-z0-9]+-[a-z0-9]+:\d+$/.test(k))
+  )
+    throw Error('Invalid shard receipt');
+  return suffixes.map((k) => headFor(id) + ':part:' + k);
+}
+
+// One outstanding replacement per member. The two revisions distinguish a
+// failed publication (cancel only) from a committed one (retire exactly the
+// previous shards). Drain it before another publication or a formal removal.
+function replacements(storage: Storage, id: string, slot?: Slot) {
+  const head = headFor(id);
+  const key = replacementKey(id);
+  const confirmation = replacementProof(id);
+  const writer = slot?.writer;
+
+  async function clear(cancel?: () => void) {
+    if (!writer) return remove([confirmation, key]);
+    if (cancel) cancel();
+    else if ((await writer.proof(confirmation, null)) !== undefined) {
+      throw Error('Cannot retire replacement proof');
+    }
+    await storage.multiRemove([key]);
+    if ((await storage.getItem(key)) !== null) throw Error('Cannot retire replacement receipt');
+  }
+
+  async function remove(keys: string[]) {
+    await storage.multiRemove(keys);
+    // A resolved batch can still be partial. Check only the exact old keys.
+    const remaining = new Map(await storage.multiGet(keys));
+    if (keys.some((k) => remaining.get(k) !== null)) throw Error('Incomplete shard retirement');
+  }
+
+  async function recover(raw: string | null) {
+    const [actual, receipt, localProof] = await Promise.all([
+      storage.getItem(head),
+      storage.getItem(key),
+      writer ? undefined : storage.getItem(confirmation),
+    ]);
+    if (actual !== raw) throw Error('Body data changed during save');
+    if (receipt === null && writer && !writer.hasProof(confirmation)) return;
+    const confirmed = writer ? await writer.proof(confirmation) : localProof;
+    const pending = receipt ?? confirmed;
+    if (pending == null) return;
+    const [owner, previous, next, ...suffixes]: unknown[] = JSON.parse(pending);
+    const keys = receiptParts(id, owner, next, suffixes);
+    if (!raw || !validRevision(previous) || previous === next) throw Error('Invalid replacement');
+    const { revision, parts } = JSON.parse(raw);
+    const live = new Set(Object.values<string[]>(parts).flat());
+    if (
+      (confirmed != null && confirmed !== pending) ||
+      (await storage.getItem(key)) !== receipt ||
+      (await storage.getItem(head)) !== raw
+    )
+      throw Error('Replacement changed');
+    if (revision === previous && keys.every((k) => live.has(k))) return clear();
+    if (revision !== next || (writer && !receipt) || keys.some((k) => live.has(k)))
+      throw Error('Member replaced');
+    slot?.checkReferences(keys);
+    const values = new Map(await storage.multiGet(keys));
+    const rest = keys.filter((k) => values.get(k) !== null);
+    if (rest.length) {
+      if (!receipt || confirmed !== receipt || (await storage.getItem(head)) !== raw)
+        throw Error('Unconfirmed replacement');
+      await remove(rest);
+    }
+    await clear();
+  }
+
+  function receiptFor(raw: string, revision: string, keys: string[]) {
+    const previous = JSON.parse(raw);
+    const live = new Set(Object.values<string[]>(previous.parts).flat());
+    const suffixes = keys.map((k) => k.slice((head + ':part:').length));
+    const checked = receiptParts(id, id, revision, suffixes);
+    if (
+      !validRevision(previous.revision) ||
+      previous.revision === revision ||
+      keys.some((k, i) => !live.has(k) || k !== checked[i])
+    )
+      throw Error('Unverified previous shard');
+    slot?.checkReferences(keys);
+    return JSON.stringify([id, previous.revision, revision, ...suffixes]);
+  }
+
+  async function prepare(raw: string, receipt: string, writes: [string, string][] = []) {
+    const pairs: [string, string][] = [[key, receipt]];
+    if (!writer) pairs.push([confirmation, receipt]);
+    await storage.multiSet(pairs);
+    const expected = [...pairs, ...writes];
+    const check = new Map(await storage.multiGet([head, ...expected.map(([k]) => k)]));
+    if (check.get(head) !== raw || expected.some(([k, value]) => check.get(k) !== value))
+      throw Error('Cannot confirm replacement');
+    return writer?.stageProof(confirmation, receipt);
+  }
+
+  return { receiptFor, prepare, remove, recover, clear };
+}
+
 export function createLocalStore(storage: Storage, slot?: Slot) {
   const id = slot?.id ?? firstId;
   const head = headFor(id);
   const prefix = head + ':part:';
+  const replacement = replacements(storage, id, slot);
   let current: Manifest | null = null;
   let migrating = false;
   let pendingRemoval: string[] = [];
@@ -290,6 +407,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       (key) => id === firstId && (key === oldKey || (key === legacyKey && !!manifest.data)),
     );
     await cleanup().catch(() => {});
+    if (!slot && all.includes(replacementKey(id))) await replacement.recover(json).catch(() => {});
     return manifest;
   }
 
@@ -323,6 +441,11 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       }
       parts[name] = keys;
     }
+    const receipt = retired.length ? replacement.receiptFor(stored!, revision, retired) : null;
+    if (receipt) {
+      const live = new Set(Object.values(parts).flat());
+      if (retired.some((key) => live.has(key))) throw Error('Shard still in use');
+    }
     // A pause followed by a resume must also invalidate outstanding edits
     // from the previous consent period. Older v3 records need no migration.
     const privacyRevision =
@@ -334,9 +457,8 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     function publish() {
       current = next;
       unconfirmed = finishRemoval = undefined;
-      if (migrating) retired.push(oldKey);
+      if (migrating) pendingRemoval = [oldKey];
       migrating = false;
-      pendingRemoval = retired;
       slot?.published(json);
     }
     async function discardStaged() {
@@ -350,6 +472,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       if (actual === stored) {
         unconfirmed = undefined;
         await discardStaged();
+        if (receipt) await replacement.recover(actual);
         return false;
       }
       if (actual !== json) throw Error('Publication superseded');
@@ -369,18 +492,24 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     let attempted = false;
     try {
       if (writes.length) await storage.multiSet(writes);
-      if (migrating && writes.length) {
-        const check = new Map(await storage.multiGet(writes.map(([key]) => key)));
-        if (writes.some(([key, value]) => check.get(key) !== value)) throw Error('Migration check failed');
-      }
-      // AsyncStorage on web settles in microtasks. Keep the commit in the same
-      // event turn, even when the user reloads immediately after a tap.
       const commit = async () => {
         if (slot) await slot.check('publish');
-        if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
+        if ((migrating || (receipt && !slot)) && writes.length) {
+          const check = new Map(await storage.multiGet(writes.map(([key]) => key)));
+          if (writes.some(([key, value]) => check.get(key) !== value)) {
+            if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
+            throw Error(migrating ? 'Migration check failed' : 'Replacement check failed');
+          }
+        }
+        await replacement.recover(stored);
+        // AsyncStorage on web settles in microtasks. Keep publication and
+        // successful cleanup in the same event turn as authorization.
+        const cancel = receipt && slot ? await replacement.prepare(stored!, receipt, writes) : undefined;
         attempted = true;
         try {
           await storage.setItem(head, json);
+          if (retired.length && (await storage.getItem(head)) !== json)
+            throw Error('Replacement not published');
         } catch (error) {
           unconfirmed = verifyPublication;
           let verified;
@@ -391,9 +520,19 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
             throw unknown;
           }
           if (!verified) throw error;
-          return;
         }
-        publish();
+        if (current !== next) publish();
+        if (receipt) {
+          try {
+            await replacement.remove(retired);
+            if (slot) await replacement.clear(cancel);
+          } catch (error) {
+            // The standalone v3 writer has no member transitions or lock.
+            // Persist its failed batch only against the exact published head.
+            if (!slot && (await storage.getItem(head)) === json) await replacement.prepare(json, receipt);
+            throw error;
+          }
+        }
       };
       if (lockCommit) await lockCommit(commit);
       else await commit();
@@ -421,6 +560,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       throw Error('Missing or changed deletion target');
     validate(saved);
     if (slot) await slot.check();
+    await replacement.recover(raw);
     // Remove superseded copies before their replacement can disappear, even
     // if a partial batch fails. A draft never supersedes the FitLife original.
     if (id === firstId) {
@@ -489,6 +629,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     read,
     save,
     erase,
+    recoverReplacement: replacement.recover,
     snapshot: () => current,
     get unconfirmed() {
       return unconfirmed;

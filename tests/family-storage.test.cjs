@@ -634,6 +634,228 @@ test('A1 返修 • 清理未确认时重建同键成员，原页再删和排队
 const receipt = '@body:removal:default';
 const proof = '@body:confirmed:default';
 
+const replacing = '@body:replacing:default';
+const replacementProof = '@body:confirmed:replacing:default';
+const part = (map, kind) =>
+  Object.entries(JSON.parse(map.get(first)).parts).find(([name]) => name.startsWith(kind + ':'))[1][0];
+function changeWeight(s, weight) {
+  const day = s().profile.start;
+  s().patch({
+    metrics: { ...s().metrics, entries: { [day]: { weight } } },
+    profile: { ...s().profile, weight },
+  });
+  return s().flushDraft();
+}
+
+test('A1 替换 • 两种分片仅清一片，重开再中断，旧片未清不能丢失索引或凭据', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  await add(s, '虚构甲');
+  const day = s().profile.start;
+  s().patch({ habits: { [day]: { 饮水: true } } });
+  await s().flushDraft();
+  const weight = part(map, 'measurements');
+  const habit = part(map, 'habits');
+  const before = new Map(map);
+  const remove = storage.multiRemove;
+  // A partially applied batch can even resolve successfully.
+  storage.multiRemove = (keys) => remove(keys.filter((k) => k !== habit));
+  s().patch({ habits: {}, metrics: { ...s().metrics, entries: { [day]: { weight: 68.5 } } } });
+  await s().flushDraft();
+  assert.ok(s().unsaved);
+  const current = part(map, 'measurements');
+  assert.notEqual(weight, current);
+  assert.deepEqual(JSON.parse(map.get(current)), { [day]: { weight: 68.5 } });
+  assert.equal(map.has(weight), false);
+  assert.equal(map.get(habit), before.get(habit));
+  const pending = new Map(map);
+  assert.equal(map.get(replacing), map.get(replacementProof));
+  const suffix = (key) => key.slice((first + ':part:').length);
+  assert.deepEqual(JSON.parse(map.get(replacing)), [
+    'default',
+    JSON.parse(before.get(first)).revision,
+    JSON.parse(map.get(first)).revision,
+    suffix(weight),
+    suffix(habit),
+  ]);
+  const fresh = await open();
+  assert.equal(fresh().metrics.entries[day].weight, 68.5);
+  assert.deepEqual(fresh().habits, {});
+  assert.equal(await fresh().erase(), false);
+  assert.deepEqual(map, pending);
+  storage.multiRemove = remove;
+  assert.ok(await fresh().erase());
+  assert.equal(map.size, 0);
+  assert.equal((await open())().activeId, null);
+});
+
+for (const fault of ['拒写', '静默拒写', '丢应答', '丢应答后读回失败', '拒写后读回失败']) {
+  test('A1 替换 • 正式更新' + fault + '，按实际发布的头恢复，保留未确认暂存', async () => {
+    const { storage, map, open } = device();
+    const s = await open();
+    await add(s, '甲');
+    const old = part(map, 'measurements');
+    const before = new Map(map);
+    const { setItem, getItem } = storage;
+    const applied = fault.startsWith('丢应答');
+    const offline = fault.endsWith('读回失败');
+    let staged;
+    storage.setItem = async (key, value) => {
+      if (key !== first) return setItem(key, value);
+      staged = Object.values(JSON.parse(value).parts).flat()[0];
+      if (applied) await setItem(key, value);
+      if (offline)
+        storage.getItem = async () => {
+          throw Error('offline');
+        };
+      if (fault !== '静默拒写') throw Error('lost');
+    };
+    await changeWeight(s, 68.5);
+    assert.ok(staged && staged !== old);
+    assert.equal(s().unsaved, offline || !applied);
+    assert.equal(part(map, 'measurements'), applied ? staged : old);
+    if (offline) {
+      assert.ok(map.has(old) && map.has(staged));
+      assert.ok(map.has(replacing));
+      assert.equal(map.get(replacing), map.get(replacementProof));
+    } else if (!applied) assert.deepEqual(map, before);
+    Object.assign(storage, { setItem, getItem });
+    const reopened = await open();
+    const day = reopened().profile.start;
+    assert.equal(reopened().metrics.entries[day].weight, applied ? 68.5 : 60);
+    const kept = new Map();
+    if (offline && !applied) {
+      assert.deepEqual(JSON.parse(map.get(staged)), { [day]: { weight: 68.5 } });
+      kept.set(staged, map.get(staged));
+    }
+    assert.deepEqual(new Set(map.keys()), new Set([first, applied ? staged : old, ...kept.keys()]));
+    assert.ok(await reopened().erase());
+    assert.deepEqual(map, kept);
+    assert.equal((await open())().activeId, null);
+    assert.deepEqual(map, kept);
+  });
+}
+
+test('A1 替换 • 暂存缺片或清理凭据仅写入部分时保留原记录，不发布，不留下清理权限', async () => {
+  for (const skip of ['shard', replacing, replacementProof]) {
+    const { storage, map, open } = device();
+    const s = await open();
+    await add(s, '甲');
+    const before = new Map(map);
+    const write = storage.multiSet;
+    storage.multiSet = (pairs) =>
+      write(pairs.filter(([key]) => (skip === 'shard' ? !key.includes(':part:') : key !== skip)));
+    await changeWeight(s, 68.5);
+    assert.ok(s().unsaved);
+    storage.multiSet = write;
+    const fresh = await open();
+    assert.equal(fresh().profile.weight, 60);
+    assert.deepEqual(map, before);
+    assert.ok(await fresh().erase());
+    assert.equal(map.size, 0);
+  }
+});
+
+test('A1 替换 • 伪造、清单丢失、旧版本、本人或另一人仍在引用时，原始值均保留', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  const other = headFor(await add(s, '乙'));
+  assert.ok(await s().switchMember(a));
+  const old = part(map, 'measurements');
+  const staged = first + ':part:1-staged:0';
+  map.set(staged, '另页写入');
+  const remove = storage.multiRemove;
+  storage.multiRemove = (keys) => remove(keys.filter((k) => k !== old));
+  await changeWeight(s, 68.5);
+  assert.ok(s().unsaved);
+  storage.multiRemove = remove;
+  const pending = new Map(map);
+  const permit = JSON.parse(map.get(replacing));
+  for (const change of [
+    () => map.delete(replacementProof),
+    () => map.delete(replacing),
+    () => map.set(replacing, JSON.stringify([...permit.slice(0, 3), '1-staged:0'])),
+    () => map.set(first, JSON.stringify({ ...JSON.parse(map.get(first)), revision: '1-recreated' })),
+    () => {
+      const header = JSON.parse(map.get(first));
+      header.parts[Object.keys(header.parts)[0]] = [old];
+      map.set(first, JSON.stringify(header));
+    },
+    () => {
+      const sibling = JSON.parse(map.get(other));
+      sibling.parts.custom = [old];
+      map.set(other, JSON.stringify(sibling));
+    },
+  ]) {
+    map.clear();
+    for (const [key, value] of pending) map.set(key, value);
+    change();
+    const before = new Map(map);
+    const fresh = await open();
+    assert.deepEqual(map, before);
+    assert.equal(await fresh().erase(), false);
+    assert.deepEqual(map, before);
+  }
+});
+
+test('A1 替换 • 多轮保存、另页接续、删除最后一条和旧页重试，不删并发暂存或重建成员', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  await add(s, '甲');
+  const stale = await open();
+  const keep = new Map([
+    [first + ':part:1-staged:0', '其他写者'],
+    [first + ':part:1-old:7', '未知旧片'],
+  ]);
+  for (const [k, v] of keep) map.set(k, v);
+  const old = part(map, 'measurements');
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    if (keys.includes(old)) throw Error('busy');
+    await remove(keys);
+  };
+  await changeWeight(s, 68.5);
+  assert.ok(s().unsaved);
+  const pending = new Map(map);
+  stale().patch({ habits: { [stale().profile.start]: { 饮水: true } } });
+  await stale().flushDraft();
+  assert.ok(stale().unsaved);
+  assert.deepEqual(map, pending);
+  storage.multiRemove = remove;
+  await stale().retry();
+  assert.equal(stale().unsaved, false);
+  assert.equal(map.has(old), false);
+  const habit = part(map, 'habits');
+  keep.set(habit, map.get(habit));
+  for (const weight of [69, 70, 68.5]) {
+    await changeWeight(stale, weight);
+    const current = part(map, 'measurements');
+    assert.deepEqual(JSON.parse(map.get(current)), { [stale().profile.start]: { weight } });
+    assert.deepEqual(new Set(map.keys()), new Set([...keep.keys(), current, first]));
+  }
+  const last = part(map, 'measurements');
+  storage.multiRemove = (keys) => remove(keys.filter((k) => k !== last));
+  stale().patch({ metrics: { ...stale().metrics, entries: {} } });
+  await stale().flushDraft();
+  assert.ok(stale().unsaved);
+  storage.multiRemove = remove;
+  const fresh = await open();
+  assert.deepEqual(fresh().metrics.entries, {});
+  assert.deepEqual(map, new Map([...keep, [first, map.get(first)]]));
+  assert.ok(await fresh().erase());
+  keep.delete(habit);
+  assert.deepEqual(map, keep);
+  await add(fresh, '重建甲');
+  const rebuilt = new Map(map);
+  for (const writer of [stale, s]) {
+    await writer().retry();
+    assert.ok(writer().unsaved);
+    assert.equal(await writer().erase(), false);
+    assert.deepEqual(map, rebuilt);
+  }
+});
+
 test('A1 中断 • 持续部分失败保留凭据，重开只补删原索引分片，保留同名前缀的暂存和家人', async () => {
   const { map, storage, open } = device();
   const s = await open();

@@ -6,12 +6,16 @@ import {
   legacyKey,
   memberPrefix,
   oldKey,
+  receiptParts,
   remainingKeys,
+  replacementKey,
+  replacementProof,
   removeBatch,
   removeDetached,
   RemovalScope,
   Snapshot,
   Storage,
+  validId,
 } from './local';
 import { reconcile } from './concurrent';
 
@@ -33,20 +37,9 @@ type Header = { id: string; order: number; name: string | null; avatarId?: Avata
 // The receipt contains only the publishing revision and immutable shard IDs.
 // Never accept arbitrary storage keys, including another member's namespace.
 const removalPrefix = '@body:removal:';
-const validId = (id: string) => id === firstId || /^m[a-z0-9]+-[a-z0-9]+$/.test(id);
 function removalParts(id: string, receipt: string) {
   const [owner, revision, ...suffixes]: unknown[] = JSON.parse(receipt);
-  if (
-    owner !== id ||
-    !validId(id) ||
-    typeof revision !== 'string' ||
-    !/^[a-z0-9]+-[a-z0-9]+$/.test(revision) ||
-    !suffixes.length ||
-    new Set(suffixes).size !== suffixes.length ||
-    suffixes.some((k) => typeof k !== 'string' || !/^[a-z0-9]+-[a-z0-9]+:\d+$/.test(k))
-  )
-    throw Error('Invalid deletion receipt');
-  return suffixes.map((k) => headFor(id) + ':part:' + k);
+  return receiptParts(id, owner, revision, suffixes);
 }
 
 function receiptFor(id: string, raw: string) {
@@ -112,6 +105,7 @@ function browserWriter() {
   // the same ID. Within it, a new revision identifies each ordinary edit.
   let seen: string | undefined;
   let token = '';
+  let outstanding = new Set<IDBValidKey>();
 
   function close() {
     connection?.close();
@@ -135,6 +129,11 @@ function browserWriter() {
       const request = indexedDB.open(name, upgrade);
       let blocked = false;
       let reserved: string | undefined;
+      // Pick up interrupted replacements in the existing ownership transaction.
+      // A stale renderer may see the new header but miss the local receipt.
+      const prefix = replacementProof('');
+      const range = IDBKeyRange.bound(prefix, prefix + '\uffff');
+      let proofs: IDBRequest<IDBValidKey[]>;
       request.onblocked = () => {
         blocked = true;
         reject(Error('Cannot obtain exclusive family access'));
@@ -146,6 +145,7 @@ function browserWriter() {
         if (!event.oldVersion) request.result.createObjectStore('mutex');
         if (!upgrade) return;
         const store = tx.objectStore('mutex');
+        proofs = store.getAllKeys(range);
         const read = store.get(0);
         read.onsuccess = () => {
           const latest = read.result ?? '';
@@ -167,6 +167,7 @@ function browserWriter() {
           if (released || blocked) return conflict();
           if (seen === undefined || transition) seen = value;
           token = value;
+          outstanding = new Set(proofs.result);
           owner = owns;
           connection = db;
           resolve(db);
@@ -180,6 +181,7 @@ function browserWriter() {
         if (transition) return conflict();
         const tx = db.transaction('mutex', 'readwrite');
         const store = tx.objectStore('mutex');
+        proofs = store.getAllKeys(range);
         const read = store.get(0);
         const taken = store.get(1);
         taken.onsuccess = () => {
@@ -217,6 +219,22 @@ function browserWriter() {
       await acquire(false);
       return token.split(':')[1];
     },
+    // Queue authorization before publishing. The localStorage commit and
+    // readback run in this turn's microtasks, while the transaction is active.
+    // On success cancel the proof in the SAME transaction. An interruption
+    // leaves the put queued ahead of any ownership transfer. Never yield the
+    // writer to a competing tab between staging and publishing the head.
+    hasProof: (key: string) => outstanding.has(key),
+    stageProof(key: string, value: string) {
+      if (!connection || !owner) throw Error('Writer released');
+      const store = connection.transaction('mutex', 'readwrite').objectStore('mutex');
+      store.put(value, key);
+      outstanding.add(key);
+      return () => {
+        store.delete(key);
+        outstanding.delete(key);
+      };
+    },
     // Keep the authorization with the publication lock, independent of a
     // renderer's possibly stale (or externally edited) localStorage.
     proof(key: string, value?: string | null) {
@@ -231,7 +249,10 @@ function browserWriter() {
         tx.onabort = () => reject(Error('Cannot verify deletion'));
         tx.oncomplete = () => {
           if (!owner || db !== connection) reject(Error('Writer released'));
-          else resolve(read.result);
+          else {
+            if (read.result === undefined) outstanding.delete(key);
+            resolve(read.result);
+          }
         };
       });
     },
@@ -373,6 +394,12 @@ export function createFamilyStore(storage: Storage) {
       order,
       check: (phase) => check(rows, phase === 'publish' ? id : undefined),
       authorizeRemoval: (raw) => authorizeRemoval(id, raw),
+      writer: writer ?? undefined,
+      checkReferences(keys) {
+        const other = rows.filter((row) => row.id !== id);
+        const live = new Set(other.flatMap((row) => Object.values(JSON.parse(row.raw).parts).flat()));
+        if (keys.some((key) => live.has(key))) throw Error('Shard still in use');
+      },
       uncertain() {
         if (writer) writer.record();
         else {
@@ -433,6 +460,18 @@ export function createFamilyStore(storage: Storage) {
     const store = slot(id, rows[0]?.order || 1);
     const saved = await store.read();
     await check();
+    if (saved?.version === 3 && (keys.includes(replacementKey(id)) || keys.includes(replacementProof(id)))) {
+      try {
+        const revision = await writer?.edit();
+        if (revision && revision !== saved.revision) throw Error('Publication superseded');
+        await check();
+        await store.recoverReplacement(rows[0].raw);
+      } catch {
+        // Keep the readable member and its receipt. A save or deletion
+        // must finish recovery successfully before replacing this head.
+      }
+      await check();
+    }
     const adding = id !== firstId && !saved?.data;
     if (adding && rows.length < 2) throw Error('Missing original member');
     const previous = id === firstId && !saved?.data ? legacy : null;
