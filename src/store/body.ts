@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { firstId, headFor, Snapshot, Storage } from './local';
+import { firstId, headFor, RemovalUnconfirmed, Snapshot, Storage } from './local';
 import { createFamilyStore, exclusive, Member, memberOf, PrivacyChanged } from './family';
 import { stopActive } from './concurrent';
 import { remember, takePending } from './reload';
@@ -34,6 +34,7 @@ type State = Data & {
   draft: Draft | null;
   // A draft with its own published record, not a preview of the legacy key.
   storedDraft: boolean;
+  removalUnconfirmed: boolean;
   ready: boolean;
   failed: boolean;
   unsaved: boolean;
@@ -393,6 +394,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         demo: !data,
         draft,
         storedDraft: !data && !!saved?.draft,
+        removalUnconfirmed: false,
         paused: !!saved?.paused,
         ready,
         failed: false,
@@ -444,7 +446,8 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           if (!context || !current()) return false;
           restore(context, session + 1);
           return true;
-        } catch {
+        } catch (error) {
+          if (current() && error instanceof RemovalUnconfirmed) set({ removalUnconfirmed: true });
           return false;
         } finally {
           if (current()) set({ switching: false });
@@ -633,6 +636,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       unsaved: false,
       draft: null,
       storedDraft: false,
+      removalUnconfirmed: false,
       blocked: false,
       legacy: false,
       demo: true,

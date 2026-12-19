@@ -9,6 +9,7 @@ export type Storage = Pick<
 >;
 export type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
 export type RemovalScope = 'draft' | 'member';
+export class RemovalUnconfirmed extends Error {}
 type Parts = Record<string, string[]>;
 type Manifest = Snapshot & { version: 3; revision: string; privacyRevision?: string; parts: Parts };
 
@@ -21,6 +22,7 @@ type Slot = {
   id: string;
   order: number;
   check: () => Promise<void>;
+  uncertain: () => void;
   published: (json: string) => void;
 };
 // Even three UTF-8 bytes per code unit stay well below an Android CursorWindow row.
@@ -193,6 +195,8 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
   let current: Manifest | null = null;
   let migrating = false;
   let pendingRemoval: string[] = [];
+  let unconfirmed: (() => Promise<boolean>) | undefined;
+  let finishRemoval: (() => Promise<void>) | undefined;
 
   async function cleanup() {
     if (pendingRemoval.length) await storage.multiRemove(pendingRemoval);
@@ -210,6 +214,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
         if (slot) validateMember(snapshot);
       }
       current = null;
+      unconfirmed = finishRemoval = undefined;
       migrating = !!snapshot;
       // Staging may have been interrupted before the manifest was published.
       pendingRemoval = (await storage.getAllKeys()).filter((key) => abandoned(key, prefix));
@@ -256,6 +261,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     if (id === firstId && !manifest.data && all.includes(oldKey))
       checkOldDraft(await storage.getItem(oldKey));
     current = manifest;
+    unconfirmed = finishRemoval = undefined;
     migrating = false;
     const live = new Set(keys);
     pendingRemoval = all.filter(
@@ -269,6 +275,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
 
   async function save(snapshot: Snapshot, lockCommit?: (commit: () => Promise<void>) => Promise<void>) {
     validate(snapshot);
+    if (unconfirmed) await unconfirmed();
     const stored = await storage.getItem(head);
     if (
       (stored === null ? null : JSON.parse(stored).revision) !== (current?.revision ?? null) ||
@@ -304,8 +311,42 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     const member = slot && { id, order: slot.order };
     const json = JSON.stringify({ ...next, data: metadata(next.data), member });
     if (json.length > maxChars) throw Error('Body metadata too large');
+    function publish() {
+      current = next;
+      unconfirmed = finishRemoval = undefined;
+      if (migrating) retired.push(oldKey);
+      migrating = false;
+      pendingRemoval = retired;
+      slot?.published(json);
+    }
+    async function discardStaged() {
+      pendingRemoval = writes.map(([key]) => key);
+      await cleanup().catch(() => {});
+    }
+    // A rejected setItem may have published the header. Never queue its shards
+    // for removal unless we can still see the exact pre-write header.
+    async function verifyPublication() {
+      const actual = await storage.getItem(head);
+      if (actual === stored) {
+        unconfirmed = undefined;
+        await discardStaged();
+        return false;
+      }
+      if (actual !== json) throw Error('Publication superseded');
+      const keys = Object.values(parts).flat();
+      const values = new Map(keys.length ? await storage.multiGet(keys) : []);
+      if (
+        keys.some((key) => !values.get(key)) ||
+        writes.some(([key, value]) => values.get(key) !== value) ||
+        (await storage.getItem(head)) !== json
+      )
+        throw Error('Cannot verify published snapshot');
+      publish();
+      return true;
+    }
     // Copy-on-write: only the final setItem publishes the new snapshot. Web multiSet
     // can partially succeed, so never overwrite any currently referenced value.
+    let attempted = false;
     try {
       if (writes.length) await storage.multiSet(writes);
       if (migrating && writes.length) {
@@ -317,20 +358,29 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       const commit = async () => {
         if (slot) await slot.check();
         if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
-        await storage.setItem(head, json);
+        attempted = true;
+        try {
+          await storage.setItem(head, json);
+        } catch (error) {
+          unconfirmed = verifyPublication;
+          let verified;
+          try {
+            verified = await verifyPublication();
+          } catch (unknown) {
+            slot?.uncertain();
+            throw unknown;
+          }
+          if (!verified) throw error;
+          return;
+        }
+        publish();
       };
       if (lockCommit) await lockCommit(commit);
       else await commit();
     } catch (error) {
-      pendingRemoval = writes.map(([key]) => key);
-      await cleanup().catch(() => {});
+      if (!attempted) await discardStaged();
       throw error;
     }
-    current = next;
-    slot?.published(json);
-    if (migrating) retired.push(oldKey);
-    migrating = false;
-    pendingRemoval = retired;
     await cleanup();
   }
 
@@ -359,30 +409,74 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
         (key) => (raw !== null && key === oldKey) || (saved.data && key === legacyKey),
       );
       if (copies.length) {
-        await storage.multiRemove(copies);
+        if ((await removeBatch(copies)).length) throw Error('Cannot retire older copies');
         if (slot) await slot.check();
       }
     }
-    // Drafts live entirely in the header. Shards may belong to a concurrent save.
-    const owned = saved.data ? keys.filter((key) => key === target || key.startsWith(prefix)) : [target];
-    try {
-      await storage.multiRemove(owned);
-    } catch (error) {
-      // Web multiRemove can fail after removing only part of the batch. Finish
-      // that same deletion, never restore shards or include newly created keys.
-      const remaining = new Set(await storage.getAllKeys());
-      const rest = owned.filter((key) => remaining.has(key));
-      if (rest.length === owned.length) throw error;
-      if (remaining.has(head)) {
-        if (!slot) throw error;
-        await slot.check();
+    // Never mix the header and shards in one non-atomic batch. While the
+    // header exists every referenced shard must remain readable on restart.
+    const shards = saved.data ? keys.filter((key) => key.startsWith(prefix)) : [];
+    for (let attempt = 0; ; attempt++) {
+      if (saved.data) finishRemoval = () => finish(target, shards);
+      try {
+        await storage.multiRemove([target]);
+        // A draft has no dependent shards. Acknowledgement of this single
+        // removal completes it without requiring another storage operation.
+        if (!saved.data) break;
+      } catch {
+        // The deletion may already be durable. Decide from the header below.
       }
-      if (rest.length) await storage.multiRemove(rest);
+      const observed = await storage.getItem(target).catch(() => {
+        throw new RemovalUnconfirmed();
+      });
+      if (observed === null) break;
+      if (observed !== (raw ?? fallback)) throw new RemovalUnconfirmed();
+      finishRemoval = undefined;
+      if (!saved.data || attempt) throw Error('Header deletion refused');
+      if (slot) await slot.check();
+    }
+    await finish(target, shards);
+  }
+
+  async function removeBatch(keys: string[]) {
+    try {
+      await storage.multiRemove(keys);
+    } catch {
+      // Web batches may apply only a subset or lose the entire reply.
+    }
+    const remaining = new Set(await storage.getAllKeys());
+    return keys.filter((key) => remaining.has(key));
+  }
+
+  async function finish(target: string, shards: string[]) {
+    // Retry only the original list. A replacement using the same member ID
+    // must never be included in a cleanup after an interrupted deletion.
+    try {
+      let rest = shards;
+      for (let attempt = 0; rest.length && attempt < 2; attempt++) {
+        if ((await storage.getItem(target)) !== null) throw new RemovalUnconfirmed();
+        rest = await removeBatch(rest);
+      }
+      if (rest.length) throw new RemovalUnconfirmed();
+    } catch {
+      throw new RemovalUnconfirmed();
     }
     current = null;
+    unconfirmed = finishRemoval = undefined;
     migrating = false;
     pendingRemoval = [];
   }
 
-  return { read, save, erase, snapshot: () => current };
+  return {
+    read,
+    save,
+    erase,
+    snapshot: () => current,
+    get unconfirmed() {
+      return unconfirmed;
+    },
+    get finishRemoval() {
+      return finishRemoval;
+    },
+  };
 }

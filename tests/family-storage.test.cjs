@@ -387,6 +387,244 @@ test('暂停和重新启用都会中止旧队列，旧回调、重试和过期�
 
 const original = '{"age":"28", "height":"173","extra":"原件"}';
 
+function assertPublished(map, head, name) {
+  const record = JSON.parse(map.get(head));
+  assert.equal(record.data.profile.name, name);
+  const parts = Object.values(record.parts).flat();
+  assert.ok(parts.length);
+  for (const key of parts) assert.ok(map.get(key), key);
+  return parts;
+}
+
+for (const fault of ['拒写', '丢应答', '拒写后读回失败', '丢应答后读回失败']) {
+  test('A1 返修 • 首人迁移' + fault + '，保留有效分片并可重试', async () => {
+    const { map, storage, open } = device();
+    map.set(legacyKey, original);
+    map.set('untouched', '保留');
+    const s = await open();
+    s().patch({ draft: s().draft });
+    await s().flushDraft();
+    const before = new Map(map);
+    const put = storage.setItem,
+      get = storage.getItem;
+    const applied = fault.startsWith('丢应答');
+    const offline = fault.endsWith('读回失败');
+    let blocked = false;
+    storage.getItem = async (key) => {
+      if (blocked) throw Error('offline');
+      return get(key);
+    };
+    storage.setItem = async (key, value) => {
+      if (key !== first) return put(key, value);
+      if (applied) await put(key, value);
+      blocked = offline;
+      throw Error('lost');
+    };
+    await s().activate(profile('甲'));
+    await s().flushDraft();
+    if (applied) assertPublished(map, first, '甲');
+    else assert.equal(map.get(first), before.get(first));
+    assert.equal(s().unsaved, offline || !applied);
+    if (s().unsaved) {
+      assert.equal(map.get(legacyKey), original);
+      const faulted = new Map(map);
+      for (let n = 0; n < 2; n++) {
+        await s().retry();
+        assert.ok(s().unsaved);
+        assert.deepEqual(map, faulted);
+      }
+    }
+    blocked = false;
+    storage.setItem = put;
+    await s().retry();
+    assert.equal(s().unsaved, false);
+    const parts = assertPublished(map, first, '甲');
+    assert.deepEqual(new Set(map.keys()), new Set(['untouched', first, ...parts]));
+    assert.equal(map.get('untouched'), '保留');
+    const reopened = await open();
+    assert.equal(reopened().profile.name, '甲');
+    assert.deepEqual(reopened().metrics.entries, s().metrics.entries);
+  });
+}
+
+test('A1 返修 • 迁移结果不明时，重开读回、删除、重建后旧页重试不能误清或复活', async () => {
+  const { map, storage, open } = device();
+  map.set(legacyKey, original);
+  const s = await open();
+  s().patch({ draft: s().draft });
+  await s().flushDraft();
+  const put = storage.setItem,
+    get = storage.getItem;
+  storage.setItem = async (key, value) => {
+    await put(key, value);
+    if (key === first) {
+      storage.getItem = async () => {
+        throw Error('offline');
+      };
+      throw Error('lost');
+    }
+  };
+  await s().activate(profile('甲'));
+  await s().flushDraft();
+  assert.ok(s().unsaved);
+  assertPublished(map, first, '甲');
+  assert.equal(map.get(legacyKey), original);
+  storage.getItem = get;
+  storage.setItem = put;
+  const fresh = await open();
+  assert.equal(fresh().profile.name, '甲');
+  assert.ok(await fresh().erase());
+  assert.equal(map.size, 0);
+  await add(fresh, '新成员');
+  const kept = new Map(map);
+  await s().retry();
+  assert.ok(s().unsaved);
+  assert.deepEqual(map, kept);
+});
+
+test('A1 返修 • 迁移已发布但清理旧副本反复失败，保留重试且不会损坏新档案', async () => {
+  const { map, storage, open } = device();
+  map.set(legacyKey, original);
+  const s = await open();
+  s().patch({ draft: s().draft });
+  await s().flushDraft();
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    if (keys.includes(legacyKey)) throw Error('busy');
+    await remove(keys);
+  };
+  await s().activate(profile('甲'));
+  await s().flushDraft();
+  for (let i = 0; i < 3; i++) {
+    assert.ok(s().unsaved);
+    assert.equal(map.get(legacyKey), original);
+    assertPublished(map, first, '甲');
+    await s().retry();
+  }
+  storage.multiRemove = remove;
+  await s().retry();
+  assert.equal(s().unsaved, false);
+  assert.equal(map.has(legacyKey), false);
+  assert.deepEqual((await open())().metrics.entries, s().metrics.entries);
+});
+
+test('A1 返修 • 正式头连续拒删不丢分片，原页再删只清甲，重开可读乙，最后一人可删', async () => {
+  const { map, storage, open } = device();
+  map.set(legacyKey, original);
+  map.set('untouched', '保留');
+  const s = await open();
+  const a = await add(s, '甲');
+  const b = await add(s, '乙');
+  assert.ok(await s().switchMember(a));
+  const before = new Map(map);
+  const remove = storage.multiRemove;
+  let refused = 0;
+  storage.multiRemove = async (keys) => {
+    await remove(keys.filter((key) => key !== first));
+    if (keys.includes(first)) {
+      refused++;
+      throw Error('busy');
+    }
+  };
+  for (let n = 1; n <= 3; n++) {
+    assert.equal(await s().erase(), false);
+    assert.deepEqual(map, before);
+    assert.equal(refused, 2 * n);
+    const t = await open();
+    assert.equal(t().activeId, a);
+    assert.deepEqual(t().metrics.entries, s().metrics.entries);
+    assert.deepEqual(t().members, s().members);
+  }
+  storage.multiRemove = remove;
+  const stale = await open();
+  assert.ok(await s().erase());
+  assert.equal(s().activeId, b);
+  assert.deepEqual(map, new Map([...before].filter(([k]) => !k.startsWith(first))));
+  const t = await open();
+  assert.equal(t().activeId, b);
+  assert.ok(await t().erase());
+  stale().editDraftText('name', '过期');
+  await stale().flushDraft();
+  await stale().retry();
+  assert.ok(stale().unsaved);
+  assert.deepEqual([...map], [['untouched', '保留']]);
+  assert.deepEqual((await open())().members, []);
+});
+
+for (const mode of ['分片部分失败', '头删除后读回失败', '分片清完丢应答']) {
+  test('A1 返修 • ' + mode + '只补删甲的原分片，乙仍可重开', async () => {
+    const { map, storage, open } = device();
+    const s = await open();
+    const a = await add(s, '甲');
+    s().patch({ habits: { '2026-11-01': { 饮水: true } } });
+    await s().flushDraft();
+    const b = await add(s, '乙');
+    assert.ok(await s().switchMember(a));
+    const before = new Map(map);
+    const parts = assertPublished(map, first, '甲');
+    assert.ok(parts.length >= 2);
+    const kept = new Map([...before].filter(([k]) => !k.startsWith(first)));
+    const remove = storage.multiRemove,
+      get = storage.getItem;
+    storage.multiRemove = async (keys) => {
+      if (keys.includes(first)) {
+        await remove(keys);
+        if (mode === '头删除后读回失败') {
+          storage.getItem = async () => {
+            throw Error('offline');
+          };
+          throw Error('lost');
+        }
+        return;
+      }
+      assert.ok(keys.every((k) => parts.includes(k)));
+      await remove(keys.filter((k) => mode === '分片清完丢应答' || k !== parts[0]));
+      throw Error('partial');
+    };
+    assert.equal(await s().erase(), mode === '分片清完丢应答');
+    assert.equal(map.has(first), false);
+    storage.getItem = get;
+    assert.equal((await open())().activeId, b);
+    if (mode !== '分片清完丢应答') {
+      assert.ok(s().removalUnconfirmed);
+      assert.ok(map.has(parts[0]));
+      if (mode === '分片部分失败') assert.equal(await s().erase(), false);
+      storage.multiRemove = remove;
+      assert.ok(await s().erase());
+    }
+    assert.equal(s().activeId, b);
+    assert.deepEqual(map, kept);
+  });
+}
+
+test('A1 返修 • 清理未确认时重建同键成员，原页再删和排队保存都不得影响新档案', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  await add(s, '甲');
+  const stale = await open();
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    if (keys.includes(first)) return remove(keys);
+    throw Error('offline');
+  };
+  assert.equal(await s().erase(), false);
+  assert.equal(map.has(first), false);
+  storage.multiRemove = remove;
+  const fresh = await open();
+  assert.equal(fresh().activeId, null);
+  await add(fresh, '甲');
+  const before = new Map(map);
+  assert.equal(await s().erase(), false);
+  stale().editDraftText('name', '旧页');
+  stale().editDraftText('name', '旧队列');
+  await stale().flushDraft();
+  await stale().retry();
+  assert.ok(stale().unsaved);
+  assert.deepEqual(map, before);
+  assert.ok(await fresh().erase());
+  assert.equal(map.size, 0);
+});
+
 test('A1 • 旧档回填不等于落盘草稿，未同意、保存失败和删除失败均保留原件', async () => {
   const { map, storage, open } = device();
   map.set(legacyKey, original);

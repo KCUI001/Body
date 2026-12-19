@@ -184,12 +184,14 @@ function browserWriter() {
       await acquire(false);
       return token.split(':')[1];
     },
-    published(revision: string) {
+    record(revision?: string) {
       // AsyncStorage on web settles in microtasks. Queue the token as
       // soon as the manifest is published, even if later cleanup fails.
       if (!connection || !owner) throw Error('Writer released');
       const tx = connection.transaction('mutex', 'readwrite');
-      const next = token.split(':')[0] + ':' + revision;
+      // With no verifiable reply, neither revision is authoritative. Use
+      // the same fresh epoch as a transition to invalidate stale editors.
+      const next = revision ? token.split(':')[0] + ':' + revision : nonce();
       tx.objectStore('mutex').put(next, 0);
       tx.commit?.();
       token = seen = next;
@@ -219,29 +221,31 @@ export function createFamilyStore(storage: Storage) {
   let rows: Header[] = [];
   let old: string | null = null;
   let legacy: string | null = null;
+  let ownRevision: string | undefined;
   const reviewing = () => !rows.length || (rows[0].id === firstId && rows[0].name === null);
 
   const writer = typeof document !== 'undefined' ? browserWriter() : null;
   let generation = generations.get(storage);
 
-  async function reserveChange() {
-    await check();
+  async function reserveChange(expected = rows) {
+    await check(expected);
     if (writer) {
       await writer.reserve();
-      await check();
+      await check(expected);
     } else {
       generation = {};
       generations.set(storage, generation);
     }
   }
 
-  async function check() {
+  async function check(expected = rows) {
     const actual = await index(storage);
     if (
       (!writer && generation !== generations.get(storage)) ||
-      actual.length !== rows.length ||
-      actual.some((row, i) => row.raw !== rows[i].raw || row.id !== rows[i].id) ||
-      (!rows.length && (await storage.getItem(oldKey)) !== old) ||
+      actual.length !== expected.length ||
+      actual.some((row, i) => row.raw !== expected[i].raw || row.id !== expected[i].id) ||
+      (!expected.length && (await storage.getItem(oldKey)) !== old) ||
+      (expected !== rows && rows[0].id === firstId && (await storage.getItem(legacyKey)) !== null) ||
       (reviewing() && (await storage.getItem(legacyKey)) !== legacy)
     ) {
       throw Error('Body family changed in another session');
@@ -254,15 +258,23 @@ export function createFamilyStore(storage: Storage) {
       id,
       order,
       check,
+      uncertain() {
+        if (writer) writer.record();
+        else {
+          generation = {};
+          generations.set(storage, generation);
+        }
+      },
       published(raw) {
         const { data, revision } = JSON.parse(raw);
+        ownRevision = revision;
         rows = [
           { id, order, raw, name: data ? data.profile.name : null, avatarId: data?.profile.avatarId },
           ...rows.filter((r) => r.id !== id),
         ];
         old = null;
         if (data) legacy = null;
-        writer?.published(revision);
+        writer?.record(revision);
       },
     });
   }
@@ -346,6 +358,18 @@ export function createFamilyStore(storage: Storage) {
       });
     }
     async function publish(revision?: string) {
+      // Recover a lost acknowledgement only in the original writer's generation.
+      const verify = current.unconfirmed;
+      if (verify) {
+        // The uncertain writer started an epoch with no revision. A revision
+        // here proves another tab committed, even if our renderer is stale.
+        if (revision) throw Error('Publication superseded in another window');
+        const recover = async () => {
+          if (!writer && generation !== generations.get(storage)) throw Error('Member changed');
+          return verify();
+        };
+        if (await (writer ? recover() : exclusive(recover))) revision = undefined;
+      }
       const actual = await index(storage);
       const active = actual[0];
       if (
@@ -359,6 +383,10 @@ export function createFamilyStore(storage: Storage) {
       }
       await check();
       const latest = current.snapshot();
+      // A first publication may have succeeded before legacy cleanup failed.
+      // Retry from our own verified revision, never another tab's activation.
+      if (latest && !base?.data && latest.revision === ownRevision && !!latest.data === !!snapshot.data)
+        base = latest;
       if (latest?.paused && (!base?.paused || snapshot.paused)) throw new PrivacyChanged(latest);
       if (
         latest &&
@@ -403,7 +431,6 @@ export function createFamilyStore(storage: Storage) {
   }
 
   async function remove(scope: RemovalScope) {
-    await check();
     const id = pending ?? rows[0]?.id;
     if (!id || scope !== (pending || rows[0].name === null ? 'draft' : 'member'))
       throw Error('Missing or changed deletion target');
@@ -415,14 +442,23 @@ export function createFamilyStore(storage: Storage) {
         throw Error('Invalid legacy profile');
     }
     const remaining = rows.filter((r) => r.id !== id);
+    // An explicit second confirmation can finish detached shards only if
+    // this writer started the deletion and every other header still matches.
+    const finish =
+      scope === 'member' && current.finishRemoval && (await storage.getItem(headFor(id))) === null
+        ? current.finishRemoval
+        : undefined;
+    const expected = finish ? remaining : rows;
+    await check(expected);
     const other = remaining[0];
     const target = slot(other?.id ?? firstId, other?.order || 1);
     const saved = other ? await target.read() : null;
     if (other && !saved?.data) throw Error('Missing previous member');
-    await check();
+    await check(expected);
     if (!pending || rows[0]?.id === pending) {
-      await reserveChange();
-      await current.erase(scope);
+      await reserveChange(expected);
+      if (finish) await finish();
+      else await current.erase(scope);
     }
     rows = remaining;
     old = pending = null;

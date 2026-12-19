@@ -173,6 +173,44 @@ test('分月存储 • 迁移提交前另一标签页删除档案，不得重新
   assert.equal(map.size, 0);
 });
 
+test('A1 返修 • 头丢应答且分片无法核验，后续清理不能删掉被引用的分片', async () => {
+  const { map, storage, store } = fake();
+  const put = storage.setItem,
+    read = storage.multiGet;
+  const state = sample(35);
+  storage.setItem = async (key, value) => {
+    await put(key, value);
+    if (key === head) throw Error('lost');
+  };
+  storage.multiGet = async (keys) => keys.map((k) => [k, 'mismatch']);
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(store.save(state), /verify/);
+    const parts = Object.values(JSON.parse(map.get(head)).parts).flat();
+    assert.ok(parts.length);
+    for (const key of parts) assert.ok(map.has(key));
+  }
+  storage.multiGet = read;
+  await store.save({ ...state, paused: true });
+  await store.save(state);
+  assert.deepEqual((await createLocalStore(storage).read()).data, state.data);
+  const live = Object.values(JSON.parse(map.get(head)).parts).flat();
+  assert.deepEqual(new Set(map.keys()), new Set([head, ...live]));
+});
+
+test('A1 返修 • 头删除被静默跳过时绝不清分片，分片未删完不报成功', async () => {
+  const { map, storage, store } = fake();
+  await store.save(sample());
+  const before = new Map(map);
+  const remove = storage.multiRemove;
+  storage.multiRemove = (keys) => remove(keys.filter((k) => k !== head));
+  await assert.rejects(store.erase('member'));
+  assert.deepEqual(map, before);
+  storage.multiRemove = (keys) => remove(keys.filter((k) => k === head));
+  await assert.rejects(store.erase('member'));
+  assert.equal(map.has(head), false);
+  assert.equal(map.size, before.size - 1);
+});
+
 test('A1 • 底层拒删仅有的旧档，草稿清理批次不含原件，旧草稿不能删新档案', async () => {
   const { map, storage, store } = fake();
   const original = '{"age":"33", "extra":"原件"}';

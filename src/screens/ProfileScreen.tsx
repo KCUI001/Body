@@ -140,6 +140,7 @@ function DeleteData({ member }: { member: string }) {
   const erase = useBody((s) => s.erase);
   const demo = useBody((s) => s.demo);
   const legacy = useBody((s) => s.legacy);
+  const unconfirmed = useBody((s) => s.removalUnconfirmed);
   const switching = useBody((s) => s.switching);
   const [confirm, set] = useState(false);
   const [error, fail] = useState(false);
@@ -163,7 +164,11 @@ function DeleteData({ member }: { member: string }) {
       </Hint>
       {error && (
         <Hint style={{ color: C.red }}>
-          未能删除。请检查存储空间及其他窗口的更改，重新打开并核对档案后再试。
+          {unconfirmed
+            ? demo
+              ? '无法确认删除结果。请重新打开并核对档案。'
+              : '无法确认是否已全部删除。请先在此重试，再重新打开并核对档案。'
+            : '未能删除。请检查存储空间及其他窗口的更改，重新打开并核对档案后再试。'}
         </Hint>
       )}
       <Button variant="danger" disabled={busy || switching} label="确认永久删除" onPress={remove} />
