@@ -139,6 +139,7 @@ function PreviewEntry() {
 function DeleteData({ member }: { member: string }) {
   const erase = useBody((s) => s.erase);
   const demo = useBody((s) => s.demo);
+  const legacy = useBody((s) => s.legacy);
   const switching = useBody((s) => s.switching);
   const [confirm, set] = useState(false);
   const [error, fail] = useState(false);
@@ -157,6 +158,7 @@ function DeleteData({ member }: { member: string }) {
         {demo
           ? '这份建档草稿将被删除，无法恢复。'
           : '这位成员的档案、草稿、训练、饮食和身体记录都将删除，无法恢复。'}
+        {demo && legacy && '旧版档案仍会保留，可重新核对。'}
         其他成员和已导出的文件不受影响。
       </Hint>
       {error && (
@@ -209,6 +211,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
   const p = useBody((s) => s.profile);
   const demo = useBody((s) => s.demo);
   const hasDraft = useBody((s) => !!s.draft);
+  const storedDraft = useBody((s) => s.storedDraft);
   const blocked = useBody((s) => s.blocked);
   const hidden = useBody((s) => s.hidden);
   const paused = useBody((s) => s.paused);
@@ -368,7 +371,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               </View>
             </Tap>
             {error && <Hint style={{ color: C.red }}>无法导出，请检查设备的存储和分享功能。</Hint>}
-            <DeleteData member={member} />
+            {(!demo || storedDraft) && <DeleteData key={demo ? 'draft' : 'member'} member={member} />}
           </>
         )}
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}

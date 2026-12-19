@@ -173,6 +173,48 @@ test('分月存储 • 迁移提交前另一标签页删除档案，不得重新
   assert.equal(map.size, 0);
 });
 
+test('A1 • 底层拒删仅有的旧档，草稿清理批次不含原件，旧草稿不能删新档案', async () => {
+  const { map, storage, store } = fake();
+  const original = '{"age":"33", "extra":"原件"}';
+  map.set(legacyKey, original);
+  assert.equal(await store.read(), null);
+  await assert.rejects(store.erase('draft'));
+  await assert.rejects(store.erase('member'));
+  assert.deepEqual([...map], [[legacyKey, original]]);
+  const draft = { data: null, draft: { step: 0, profile: { name: '甲' } }, paused: false };
+  await store.save(draft);
+  const batches = [];
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    batches.push(keys);
+    await remove(keys);
+  };
+  await assert.rejects(store.erase('member'));
+  await store.erase('draft');
+  assert.deepEqual(batches, [[head]]);
+  assert.deepEqual([...map], [[legacyKey, original]]);
+  await store.save(draft);
+  const stale = createLocalStore(storage);
+  await stale.read();
+  await store.save(sample());
+  const before = new Map(map);
+  await assert.rejects(stale.erase('draft'));
+  await assert.rejects(store.erase('draft'));
+  assert.deepEqual(map, before);
+  await store.erase('member');
+  assert.equal(map.size, 0);
+});
+
+test('A1 • v3 草稿不得在读取或删除时清除冲突的 v2 正式档案', async () => {
+  const { map, storage, store } = fake();
+  await store.save({ data: null, draft: { step: 0, profile: { name: '甲' } }, paused: false });
+  map.set(old, JSON.stringify({ version: 2, ...sample() }));
+  const before = new Map(map);
+  await assert.rejects(createLocalStore(storage).read(), /Conflicting/);
+  await assert.rejects(store.erase('draft'), /Conflicting/);
+  assert.deepEqual(map, before);
+});
+
 test('分月存储 • 草稿续填、切换个人档案和过期标签页保护', async () => {
   const { map, storage, store } = fake();
   const draft = { data: null, draft: { step: 2, profile: { name: '测试' } }, paused: false };

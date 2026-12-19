@@ -8,6 +8,7 @@ export type Storage = Pick<
   'getItem' | 'setItem' | 'getAllKeys' | 'multiSet' | 'multiGet' | 'multiRemove'
 >;
 export type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
+export type RemovalScope = 'draft' | 'member';
 type Parts = Record<string, string[]>;
 type Manifest = Snapshot & { version: 3; revision: string; privacyRevision?: string; parts: Parts };
 
@@ -178,6 +179,13 @@ function abandoned(key: string, prefix: string) {
   return Date.now() - created > 60_000;
 }
 
+// A published draft can supersede a v2 draft, never a personal profile.
+function checkOldDraft(raw: string | null) {
+  if (raw === null) return;
+  const old = JSON.parse(raw);
+  if (old?.version !== 2 || old.data || !old.draft) throw Error('Conflicting Body fallback');
+}
+
 export function createLocalStore(storage: Storage, slot?: Slot) {
   const id = slot?.id ?? firstId;
   const head = headFor(id);
@@ -244,10 +252,13 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     }
     validate(manifest);
     if (slot) validateMember(manifest);
+    const all = await storage.getAllKeys();
+    if (id === firstId && !manifest.data && all.includes(oldKey))
+      checkOldDraft(await storage.getItem(oldKey));
     current = manifest;
     migrating = false;
     const live = new Set(keys);
-    pendingRemoval = (await storage.getAllKeys()).filter(
+    pendingRemoval = all.filter(
       (key) =>
         (id === firstId && (key === oldKey || (key === legacyKey && !!manifest.data))) ||
         (!live.has(key) && abandoned(key, prefix)),
@@ -323,13 +334,37 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     await cleanup();
   }
 
-  async function erase() {
+  async function erase(scope?: RemovalScope) {
     const keys = await storage.getAllKeys();
+    const raw = await storage.getItem(head);
+    const fallback = raw === null && id === firstId ? await storage.getItem(oldKey) : null;
+    const saved = JSON.parse(raw ?? fallback ?? 'null');
+    const target = raw === null ? oldKey : head;
+    if (
+      !saved ||
+      !keys.includes(target) ||
+      saved.version !== (raw === null ? 2 : 3) ||
+      (current && saved.revision !== current.revision) ||
+      (migrating && raw !== null) ||
+      (scope !== undefined && scope !== (saved.data ? 'member' : 'draft'))
+    )
+      throw Error('Missing or changed deletion target');
+    validate(saved);
     if (slot) await slot.check();
-    const owned = keys.filter(
-      (key) =>
-        key === head || (id === firstId && (key === oldKey || key === legacyKey)) || key.startsWith(prefix),
-    );
+    // Remove superseded copies before their replacement can disappear, even
+    // if a partial batch fails. A draft never supersedes the FitLife original.
+    if (id === firstId) {
+      if (!saved.data && keys.includes(oldKey)) checkOldDraft(await storage.getItem(oldKey));
+      const copies = keys.filter(
+        (key) => (raw !== null && key === oldKey) || (saved.data && key === legacyKey),
+      );
+      if (copies.length) {
+        await storage.multiRemove(copies);
+        if (slot) await slot.check();
+      }
+    }
+    // Drafts live entirely in the header. Shards may belong to a concurrent save.
+    const owned = saved.data ? keys.filter((key) => key === target || key.startsWith(prefix)) : [target];
     try {
       await storage.multiRemove(owned);
     } catch (error) {

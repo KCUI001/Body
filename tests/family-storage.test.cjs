@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBodyStore, defaultProfile, draftFor, personalData } = require('../src/store/body');
 const { createLocalStore, legacyKey, oldKey, headFor } = require('../src/store/local');
+const { createFamilyStore } = require('../src/store/family');
 const { recordSet, stopTraining } = require('../src/training/model');
 const { updateRecovery } = require('../src/metrics/model');
 
@@ -382,6 +383,152 @@ test('暂停和重新启用都会中止旧队列，旧回调、重试和过期�
   assert.equal(current.profile.name, '甲');
   assert.deepEqual(current.habits, {});
   assert.deepEqual(current.hidden, []);
+});
+
+const original = '{"age":"28", "height":"173","extra":"原件"}';
+
+test('A1 • 旧档回填不等于落盘草稿，未同意、保存失败和删除失败均保留原件', async () => {
+  const { map, storage, open } = device();
+  map.set(legacyKey, original);
+  const s = await open();
+  const family = createFamilyStore(storage);
+  await family.open();
+  await assert.rejects(family.remove('draft'));
+  assert.equal(await s().erase(), false);
+  s().editDraftText('age', '45');
+  await s().flushDraft();
+  assert.equal(s().draft.numbers.age, '28');
+  const put = storage.setItem;
+  storage.setItem = async () => {
+    throw Error('quota');
+  };
+  s().patch({ draft: s().draft });
+  await s().flushDraft();
+  assert.ok(s().unsaved);
+  assert.equal(await s().erase(), false);
+  assert.deepEqual([...map], [[legacyKey, original]]);
+  storage.setItem = put;
+  await s().retry();
+  const before = new Map(map);
+  assert.equal(JSON.parse(before.get(first)).draft.numbers.age, '28');
+  const remove = storage.multiRemove;
+  storage.multiRemove = async () => {
+    throw Error('busy');
+  };
+  assert.equal(await s().erase(), false);
+  assert.deepEqual(map, before);
+  storage.multiRemove = remove;
+  assert.equal(await s().erase(), true);
+  assert.deepEqual([...map], [[legacyKey, original]]);
+});
+
+test('A1 • 删草稿回到原件，旧回调、另一页的队列和重试均不能覆盖或复活', async () => {
+  const { map, open } = device();
+  map.set(legacyKey, original);
+  const s = await open();
+  s().patch({ draft: s().draft });
+  s().editDraftText('age', '39');
+  await s().flushDraft();
+  const other = await open();
+  assert.equal(other().draft.numbers.age, '39');
+  const stale = s();
+  const deletion = stale.erase();
+  assert.equal(await stale.erase(), false);
+  assert.ok(await deletion);
+  stale.patch({ draft: stale.draft });
+  await stale.flushDraft();
+  assert.equal(await stale.erase(), false);
+  assert.equal(await other().erase(), false);
+  other().patch({ draft: other().draft });
+  other().editDraftText('age', '40');
+  await other().flushDraft();
+  await other().retry();
+  assert.ok(other().unsaved);
+  for (const get of [s, await open()]) {
+    assert.ok(get().ready && get().legacy && get().demo);
+    assert.deepEqual(get().members, []);
+    assert.equal(get().activeId, null);
+    get().editDraftText('age', '42');
+    await get().flushDraft();
+    assert.equal(get().draft.numbers.age, '28');
+    assert.equal(await get().erase(), false);
+  }
+  assert.deepEqual([...map], [[legacyKey, original]]);
+  await add(s, '已核对');
+  assert.ok(!map.has(legacyKey));
+  assert.ok(await s().erase());
+  assert.equal(map.size, 0);
+  assert.equal((await open())().draft, null);
+});
+
+test('A1 • 纯草稿可删，v2 草稿升级后只删草稿，保留待核原件', async () => {
+  for (const v2 of [false, true]) {
+    const { map, open } = device();
+    const draft = draftFor(profile('草稿'));
+    if (v2) {
+      map.set(legacyKey, original);
+      map.set(oldKey, JSON.stringify({ version: 2, data: null, draft, paused: false }));
+    }
+    const s = await open();
+    if (!v2) s().patch({ draft });
+    await s().flushDraft();
+    assert.deepEqual(JSON.parse(map.get(first)).draft, draft);
+    assert.ok(await s().erase());
+    assert.deepEqual([...map], v2 ? [[legacyKey, original]] : []);
+    assert.equal((await open())().draft?.numbers.age, v2 ? '28' : undefined);
+  }
+});
+
+test('A1 • 旧档被替换或无法回填时，不按过期确认删除草稿', async () => {
+  const { map, open } = device();
+  map.set(legacyKey, original);
+  const s = await open();
+  s().patch({ draft: s().draft });
+  await s().flushDraft();
+  map.set(legacyKey, '{"age":"45"}');
+  const changed = new Map(map);
+  assert.equal(await s().erase(), false);
+  assert.deepEqual(map, changed);
+  map.set(legacyKey, '{');
+  const damaged = new Map(map);
+  const t = await open();
+  assert.ok(t().ready);
+  assert.equal(await t().erase(), false);
+  assert.deepEqual(map, damaged);
+});
+
+test('A1 • 完成核对后删除首人先清旧副本，部分失败不删索引，重试后只剩家人', async () => {
+  const { map, storage, open } = device();
+  map.set(legacyKey, original);
+  const s = await open();
+  const a = await add(s, '首人');
+  const b = await add(s, '家人');
+  const kept = new Map([...map].filter(([key]) => key.startsWith(headFor(b))));
+  assert.ok(await s().switchMember(a));
+  const stale = await open();
+  const head = map.get(first);
+  map.set(oldKey, JSON.stringify({ version: 2, data: personalData(s()), draft: null, paused: false }));
+  map.set(legacyKey, original);
+  const remove = storage.multiRemove;
+  storage.multiRemove = async (keys) => {
+    await remove([keys[0]]);
+    throw Error('partial');
+  };
+  assert.equal(await s().erase(), false);
+  assert.equal(map.get(first), head);
+  assert.equal(s().activeId, a);
+  storage.multiRemove = remove;
+  assert.ok(await s().erase());
+  assert.equal(s().activeId, b);
+  stale().editDraftText('name', '过期');
+  await stale().flushDraft();
+  assert.ok(stale().unsaved);
+  assert.deepEqual(map, kept);
+  const t = await open();
+  assert.deepEqual(t().members, [{ id: b, name: '家人' }]);
+  assert.ok(await t().erase());
+  assert.equal(map.size, 0);
+  assert.equal((await open())().draft, null);
 });
 
 test('旧版先核对，v2 与原有 v3 保持修改草稿、首人名称和原键', async () => {

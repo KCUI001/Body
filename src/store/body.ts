@@ -32,6 +32,8 @@ type State = Data & {
   switchMember: (id: string) => Promise<boolean>;
   demo: boolean;
   draft: Draft | null;
+  // A draft with its own published record, not a preview of the legacy key.
+  storedDraft: boolean;
   ready: boolean;
   failed: boolean;
   unsaved: boolean;
@@ -237,6 +239,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       set({
         ...data,
         draft,
+        storedDraft: false,
         paused,
         members: members.map((m) => (m.id === activeId ? memberOf(m.id, data.profile) : m)),
         blocked: !!data.risk || profileRisk(data.profile),
@@ -351,8 +354,12 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           inFlight = null;
           if (saved !== snapshot && saved.data) {
             reflect(saved);
-          } else if (get().unsaved || (get().legacy && snapshot.data)) {
-            set({ unsaved: false, ...(snapshot.data && { legacy: false }) });
+          } else {
+            const state = get();
+            const storedDraft = !saved.data;
+            const legacy = state.legacy && storedDraft;
+            if (state.unsaved || state.legacy !== legacy || state.storedDraft !== storedDraft)
+              set({ unsaved: false, storedDraft, legacy });
           }
         })
         .catch((error) => {
@@ -385,6 +392,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         ...(data || (adding ? blank(defaultProfile()) : example())),
         demo: !data,
         draft,
+        storedDraft: !data && !!saved?.draft,
         paused: !!saved?.paused,
         ready,
         failed: false,
@@ -488,7 +496,9 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           });
         },
         cancelMember(options) {
-          return get().adding ? change(family.remove, options?.discardUnsaved) : Promise.resolve(false);
+          return get().adding
+            ? change(() => family.remove('draft'), options?.discardUnsaved)
+            : Promise.resolve(false);
         },
         switchMember(id) {
           const s = get();
@@ -497,8 +507,9 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           return change(() => family.select(id));
         },
         erase() {
-          if (get().adding || (get().demo && !get().draft)) return Promise.resolve(false);
-          return change(family.remove);
+          const { adding, demo, storedDraft } = get();
+          if (adding || (demo && !storedDraft)) return Promise.resolve(false);
+          return change(() => family.remove(demo ? 'draft' : 'member'));
         },
         retry() {
           if (!live()) return queue;
@@ -603,6 +614,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
             activeId,
             paused: false,
             draft: null,
+            storedDraft: false,
             switching: false,
             ...actions(session),
           };
@@ -620,6 +632,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       failed: false,
       unsaved: false,
       draft: null,
+      storedDraft: false,
       blocked: false,
       legacy: false,
       demo: true,

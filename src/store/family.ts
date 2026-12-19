@@ -6,6 +6,7 @@ import {
   legacyKey,
   memberPrefix,
   oldKey,
+  RemovalScope,
   Snapshot,
   Storage,
 } from './local';
@@ -218,6 +219,7 @@ export function createFamilyStore(storage: Storage) {
   let rows: Header[] = [];
   let old: string | null = null;
   let legacy: string | null = null;
+  const reviewing = () => !rows.length || (rows[0].id === firstId && rows[0].name === null);
 
   const writer = typeof document !== 'undefined' ? browserWriter() : null;
   let generation = generations.get(storage);
@@ -239,8 +241,8 @@ export function createFamilyStore(storage: Storage) {
       (!writer && generation !== generations.get(storage)) ||
       actual.length !== rows.length ||
       actual.some((row, i) => row.raw !== rows[i].raw || row.id !== rows[i].id) ||
-      (!rows.length &&
-        ((await storage.getItem(oldKey)) !== old || (await storage.getItem(legacyKey)) !== legacy))
+      (!rows.length && (await storage.getItem(oldKey)) !== old) ||
+      (reviewing() && (await storage.getItem(legacyKey)) !== legacy)
     ) {
       throw Error('Body family changed in another session');
     }
@@ -258,7 +260,8 @@ export function createFamilyStore(storage: Storage) {
           { id, order, raw, name: data ? data.profile.name : null, avatarId: data?.profile.avatarId },
           ...rows.filter((r) => r.id !== id),
         ];
-        old = legacy = null;
+        old = null;
+        if (data) legacy = null;
         writer?.published(revision);
       },
     });
@@ -282,14 +285,14 @@ export function createFamilyStore(storage: Storage) {
     )
       throw Error('Invalid member order');
     old = rows.length ? null : await storage.getItem(oldKey);
-    legacy = rows.length ? null : await storage.getItem(legacyKey);
+    legacy = reviewing() ? await storage.getItem(legacyKey) : null;
     const id = rows[0]?.id ?? firstId;
     const store = slot(id, rows[0]?.order || 1);
     const saved = await store.read();
     await check();
     const adding = id !== firstId && !saved?.data;
     if (adding && rows.length < 2) throw Error('Missing original member');
-    const previous = id === firstId && !saved?.data ? await storage.getItem(legacyKey) : null;
+    const previous = id === firstId && !saved?.data ? legacy : null;
     const members = saved?.data && !rows.length ? [memberOf(id, saved.data.profile)] : membersOf(rows);
     current = store;
     pending = adding ? id : null;
@@ -399,9 +402,18 @@ export function createFamilyStore(storage: Storage) {
     return { saved, members: membersOf(rows), adding: false, activeId: id, previous: null };
   }
 
-  async function remove() {
+  async function remove(scope: RemovalScope) {
     await check();
-    const id = pending ?? rows[0]?.id ?? firstId;
+    const id = pending ?? rows[0]?.id;
+    if (!id || scope !== (pending || rows[0].name === null ? 'draft' : 'member'))
+      throw Error('Missing or changed deletion target');
+    const previous = scope === 'draft' && id === firstId ? legacy : null;
+    // A saved draft may have masked an unreadable original during open().
+    if (previous !== null) {
+      const profile = JSON.parse(previous);
+      if (!profile || typeof profile !== 'object' || Array.isArray(profile))
+        throw Error('Invalid legacy profile');
+    }
     const remaining = rows.filter((r) => r.id !== id);
     const other = remaining[0];
     const target = slot(other?.id ?? firstId, other?.order || 1);
@@ -410,17 +422,13 @@ export function createFamilyStore(storage: Storage) {
     await check();
     if (!pending || rows[0]?.id === pending) {
       await reserveChange();
-      // Remove older fallbacks before their replacement can disappear.
-      if (id === firstId && rows.length) {
-        const keys = (await storage.getAllKeys()).filter((k) => k === oldKey || k === legacyKey);
-        if (keys.length) await storage.multiRemove(keys);
-      }
-      await current.erase();
+      await current.erase(scope);
     }
     rows = remaining;
-    old = legacy = pending = null;
+    old = pending = null;
+    legacy = previous;
     current = target;
-    return { saved, members: membersOf(rows), adding: false, activeId: other?.id ?? null, previous: null };
+    return { saved, members: membersOf(rows), adding: false, activeId: other?.id ?? null, previous };
   }
 
   function target() {
