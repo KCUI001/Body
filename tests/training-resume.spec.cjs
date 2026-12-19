@@ -58,6 +58,70 @@ for (const entry of ['底栏训练', '今日继续训练']) {
   });
 }
 
+for (const entry of ['反馈页', '今日']) {
+  test('未确认提前结束，从' + entry + '点一次继续训练即恢复本组和未输完的值', async ({ page }) => {
+    await secondSet(page);
+    for (const weight of ['7.5', '7.']) {
+      await kg(page).fill(weight);
+      await press(page, '提前结束');
+      await expect(page.getByText('这次训练感觉如何？')).toBeVisible();
+      await expect(reps(page)).toHaveCount(0);
+      await expect(button(page, '完成本组')).toHaveCount(0);
+      if (entry === '今日') {
+        await tab(page, '今日');
+        await expect(page.getByTestId('tab-训练')).toHaveJSProperty('inert', true);
+        await expect(button(page, '没有不适，结束训练')).toHaveCount(0);
+      }
+      await press(page, '继续训练');
+      await expect(button(page, '没有不适，结束训练')).toHaveCount(0);
+      await expect(page.getByText('全课已做 1 / 12 组')).toBeVisible();
+      await expect(page.getByText('第 2 / 2 组')).toBeVisible();
+      await expect(reps(page)).toHaveValue('13');
+      await expect(kg(page)).toHaveValue(weight);
+      if (weight === '7.') await expect(button(page, '完成本组')).toBeDisabled();
+    }
+    await kg(page).fill('7.5');
+    await press(page, '完成本组');
+    await expect(page.getByText('全课已做 2 / 12 组')).toBeVisible();
+  });
+}
+
+test('全部组已记，从今日继续训练仍须反馈，只有撤销才可重练最后一组', async ({ page }) => {
+  await press(page, '开始训练');
+  for (let i = 0; i < 12; i++) {
+    if (i) await press(page, '结束休息');
+    await press(page, '完成本组');
+  }
+  await expect(page.getByText('已记录 12 / 12 组')).toBeVisible();
+  await tab(page, '今日');
+  await press(page, '继续训练');
+  await expect(page.getByText('这次训练感觉如何？')).toBeVisible();
+  await expect(page.getByText('已记录 12 / 12 组')).toBeVisible();
+  await expect(button(page, '完成本组')).toHaveCount(0);
+  await expect(button(page, '继续训练')).toHaveCount(0);
+  await press(page, '撤销最后一组');
+  await expect(page.getByText('全课已做 11 / 12 组')).toBeVisible();
+});
+
+test('底栏返回保留提前结束反馈，报告疼痛后不能再继续本组', async ({ page }) => {
+  await secondSet(page);
+  await press(page, '提前结束');
+  await press(page, '很累');
+  await tab(page, '今日');
+  await tab(page, '训练');
+  await expect(button(page, '很累')).toHaveAttribute('aria-selected', 'true');
+  await press(page, '有疼痛或不适');
+  await press(page, '肩');
+  await press(page, '轻微');
+  await tab(page, '今日');
+  await expect(button(page, '继续训练')).toHaveCount(0);
+  await press(page, '查看记录');
+  await expect(page.getByText('训练已停止', { exact: true })).toBeVisible();
+  await expect(page.getByText(/已记录 1 \/ 12 组/)).toBeVisible();
+  await expect(reps(page)).toHaveCount(0);
+  await expect(button(page, '完成本组')).toHaveCount(0);
+});
+
 test('未记首组时保留未输完的负重及校验', async ({ page }) => {
   await press(page, '开始训练');
   await reps(page).fill('13');
@@ -102,6 +166,8 @@ test('从今日续练仍按原截止时间休息，到时显示下一组', async
 
 test('换动作再换回、撤销上一组均不带回失效输入', async ({ page }) => {
   await secondSet(page);
+  await press(page, '提前结束');
+  await press(page, '继续训练');
   for (const action of ['坐姿起立', '徒手深蹲']) {
     await press(page, '换动作');
     await press(page, '换成' + action);
@@ -195,16 +261,20 @@ for (const end of ['提前结束', '疼痛或不适']) {
   });
 }
 
-test('危险信号拦截隐藏的跟练，两个入口均不可继续', async ({ page }) => {
-  await secondSet(page);
-  await tab(page, '今日');
-  await press(page, '问教练');
-  await page.getByLabel('教练问题').fill('运动时胸闷');
-  await press(page, '发送问题');
-  await press(page, '关闭教练');
-  await expect(button(page, '继续训练')).toHaveCount(0);
-  await tab(page, '训练');
-  await expect(page.getByRole('alert').filter({ hasText: '立即停止运动' })).toBeVisible();
-  await expect(reps(page)).toHaveCount(0);
-  await expect(button(page, '完成本组')).toHaveCount(0);
-});
+for (const screen of ['跟练', '提前结束反馈']) {
+  test('危险信号拦截隐藏的' + screen + '，两个入口均不可继续', async ({ page }) => {
+    await secondSet(page);
+    if (screen === '提前结束反馈') await press(page, '提前结束');
+    await tab(page, '今日');
+    await press(page, '问教练');
+    await page.getByLabel('教练问题').fill('运动时胸闷');
+    await press(page, '发送问题');
+    await press(page, '关闭教练');
+    await expect(button(page, '继续训练')).toHaveCount(0);
+    await tab(page, '训练');
+    await expect(page.getByRole('alert').filter({ hasText: '立即停止运动' })).toBeVisible();
+    await expect(reps(page)).toHaveCount(0);
+    await expect(button(page, '继续训练')).toHaveCount(0);
+    await expect(button(page, '完成本组')).toHaveCount(0);
+  });
+}

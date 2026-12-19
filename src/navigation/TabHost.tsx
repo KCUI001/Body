@@ -20,6 +20,7 @@ function useTabs(initialNotice: string, dismissReceipt: () => void) {
   const [currentDay, setCurrentDay] = useState(today);
   const [pages, setPages] = useState<Pages>(() => ({ 今日: root(currentDay) }));
   const [tab, setTab] = useState<Tab>('今日');
+  const [trainingResume, setTrainingResume] = useState(0);
   const [coach, ask] = useState(false);
   const [notice, notify] = useState(initialNotice);
   const panes = useRef<Partial<Record<Tab, ScrollView | null>>>({});
@@ -52,8 +53,9 @@ function useTabs(initialNotice: string, dismissReceipt: () => void) {
       const source = selected.current;
       const preview = source === '今日' && target === '饮食' && date > now;
       const resume = source === '今日' && target === '训练' && mode === 'session' && date === now;
+      // Only an explicit resume cancels an unconfirmed early finish. Keep the page and scroll position.
+      if (resume) setTrainingResume((value) => value + 1);
       setPages((old) => {
-        // Like selecting the tab, resume the mounted editor without changing its revision.
         if (resume && old.训练?.mode === 'session' && old.训练.date === date) return old;
         return {
           ...old,
@@ -146,6 +148,7 @@ function useTabs(initialNotice: string, dismissReceipt: () => void) {
 
   return {
     tab,
+    trainingResume,
     page,
     sub,
     select,
@@ -174,11 +177,13 @@ export function TabHost({
   dismissReceipt: () => void;
   children: (tabs: ReturnType<typeof useTabs>) => React.ReactNode;
 }) {
-  return <>{children(useTabs(initialNotice, dismissReceipt))}</>;
+  const tabs = useTabs(initialNotice, dismissReceipt);
+  return <TrainingResume.Provider value={tabs.trainingResume}>{children(tabs)}</TrainingResume.Provider>;
 }
 
 export type Tabs = ReturnType<typeof useTabs>;
 export const TabActive = React.createContext(true);
+export const TrainingResume = React.createContext(0);
 
 // Keep the same React tree and DOM nodes, but take inactive content out of
 // the document (including labels, form controls and browser text searches).

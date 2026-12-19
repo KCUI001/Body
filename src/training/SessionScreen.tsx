@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { TabActive } from '../navigation/TabHost';
+import { TabActive, TrainingResume } from '../navigation/TabHost';
 import { AppState, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ShieldAlert, Timer } from 'lucide-react-native';
 import { areas, updateRecovery } from '../metrics/model';
@@ -26,6 +26,7 @@ import {
 } from './model';
 
 type Props = { date: string; onWeek: () => void; onHistory: () => void; onNext: (date: string) => void };
+type SetInput = { reps: string; kg: string };
 
 function target(x: Exercise) {
   if (x.unit === '次' || x.reps < 60) return x.reps + ' ' + x.unit;
@@ -41,13 +42,20 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   // Recheck the local day on return even if the clock jumped between tab host checks.
   const active = React.useContext(TabActive);
   const compact = useWindowDimensions().height < 640;
-  const [ending, setEnding] = useState(false);
+  const resume = React.useContext(TrainingResume);
+  const [early, setEarly] = useState<{ key: string; input: SetInput; resume?: number }>();
   const [planOpen, setPlanOpen] = useState(() => date !== today());
   const session = getSession(profile, training, date);
   const log = training.logs[date];
   const current = pending(session);
   const now = today();
   const preview = date !== now;
+  const setKey =
+    !blocked && !preview && current
+      ? [planKey(profile), session.done, current.exercise.name, current.index].join(':')
+      : undefined;
+  // Keep only the input captured when opening feedback, never the previous set's draft.
+  if (early && early.key !== setKey) setEarly(undefined);
   const save = (next: TrainingData) => {
     // The app also checks the local day on resume and periodically while open.
     if (date !== today()) return onWeek();
@@ -121,7 +129,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
       </Card>
     );
   }
-  if (!preview && (ending || !current))
+  if (!preview && (!current || early?.resume === resume))
     return (
       <Feedback
         done={session.done}
@@ -129,7 +137,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
         onPain={pain}
         onBack={() => {
           if (!current) save(undoSet(training, date));
-          setEnding(false);
+          else if (early) setEarly({ ...early, resume: undefined });
         }}
         onFinish={(fatigue) => save(finishTraining(training, date, fatigue, profile.skipped.includes(3)))}
       />
@@ -137,7 +145,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
 
   return (
     <View style={s.stack}>
-      {!preview && current && (
+      {setKey && current && (
         <Card elevated style={{ padding: compact ? 12 : 16, gap: compact ? 7 : 12 }}>
           <View style={[between, s.wrap]}>
             <Title style={{ fontSize: 25, flexShrink: 1 }}>{current.exercise.name}</Title>
@@ -170,7 +178,8 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
           </View>
           {!!session.note && <Hint>{session.note}</Hint>}
           <SetEditor
-            key={[planKey(profile), session.done, current.exercise.name, current.index].join(':')}
+            key={setKey}
+            initial={early?.input}
             active={active}
             exercise={current.exercise}
             restUntil={log?.restUntil ?? 0}
@@ -183,15 +192,9 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
             onSkip={() => save(skipRest(training, date))}
             onSwap={() => save(replaceCurrent(profile, training, date))}
             onRecord={(reps, kg) => save(recordSet(profile, training, date, reps, kg))}
+            onUndo={() => save(undoSet(training, date))}
+            onEnd={session.done > 0 ? (input) => setEarly({ key: setKey, input, resume }) : undefined}
           />
-          {session.done > 0 ? (
-            <View style={[between, s.wrap]}>
-              <Link label="撤销上一组" onPress={() => save(undoSet(training, date))} />
-              <Link label="提前结束" onPress={() => setEnding(true)} />
-            </View>
-          ) : (
-            <Hint>先热身，再按实际完成量记录。</Hint>
-          )}
         </Card>
       )}
       <Card style={{ gap: 12 }}>
@@ -239,6 +242,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
 }
 
 function SetEditor({
+  initial,
   active,
   exercise: x,
   restUntil,
@@ -246,7 +250,10 @@ function SetEditor({
   onSkip,
   onSwap,
   onRecord,
+  onUndo,
+  onEnd,
 }: {
+  initial?: SetInput;
   active: boolean;
   exercise: Exercise;
   restUntil: number;
@@ -254,10 +261,12 @@ function SetEditor({
   onSkip: () => void;
   onSwap: () => void;
   onRecord: (reps: number, kg: number) => void;
+  onUndo: () => void;
+  onEnd?: (input: SetInput) => void;
 }) {
   const [now, setNow] = useState(Date.now);
-  const [reps, setReps] = useState(String(x.reps));
-  const [kg, setKg] = useState(String(previousKg));
+  const [reps, setReps] = useState(initial?.reps ?? String(x.reps));
+  const [kg, setKg] = useState(initial?.kg ?? String(previousKg));
   const [swap, setSwap] = useState(false);
   const resting = restUntil > now;
   const seconds = Math.ceil((restUntil - now) / 1000);
@@ -371,6 +380,14 @@ function SetEditor({
             onPress={() => onRecord(Number(reps), Number(kg.replace(',', '.')))}
           />
         </>
+      )}
+      {onEnd ? (
+        <View style={[between, s.wrap]}>
+          <Link label="撤销上一组" onPress={onUndo} />
+          <Link label="提前结束" onPress={() => onEnd({ reps, kg })} />
+        </View>
+      ) : (
+        <Hint>先热身，再按实际完成量记录。</Hint>
       )}
     </>
   );
