@@ -10,6 +10,7 @@ export type Storage = Pick<
 export type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
 export type RemovalScope = 'draft' | 'member';
 export class RemovalUnconfirmed extends Error {}
+type SettleRemoval = (detached: boolean) => Promise<void>;
 type Parts = Record<string, string[]>;
 type Manifest = Snapshot & { version: 3; revision: string; privacyRevision?: string; parts: Parts };
 
@@ -21,7 +22,8 @@ export const headFor = (id: string) => (id === firstId ? '@body:local:v3' : memb
 type Slot = {
   id: string;
   order: number;
-  check: () => Promise<void>;
+  check: (phase?: 'publish') => Promise<void>;
+  authorizeRemoval: (raw: string) => Promise<SettleRemoval | undefined>;
   uncertain: () => void;
   published: (json: string) => void;
 };
@@ -174,11 +176,32 @@ export function validateMember({ data: d, draft }: Snapshot) {
     throw Error('Invalid member data');
 }
 
-// A second tab may be staging a new revision while we open the last committed one.
-function abandoned(key: string, prefix: string) {
-  if (!key.startsWith(prefix)) return false;
-  const created = parseInt(key.slice(prefix.length).split('-')[0], 36);
-  return Date.now() - created > 60_000;
+export async function removeBatch(storage: Storage, keys: string[]) {
+  try {
+    await storage.multiRemove(keys);
+  } catch {
+    // Web batches may apply only a subset or lose the entire reply.
+  }
+  return remainingKeys(storage, keys);
+}
+
+export async function removeDetached(storage: Storage, target: string, shards: string[]) {
+  let rest = shards;
+  for (let attempt = 0; rest.length && attempt < 2; attempt++) {
+    if ((await storage.getItem(target)) !== null) throw new RemovalUnconfirmed();
+    rest = await removeBatch(storage, rest);
+  }
+  if (rest.length) throw new RemovalUnconfirmed();
+}
+
+// A truncated key enumeration must not retire the last evidence of a
+// pending deletion. Verify every reported absence directly as well.
+export async function remainingKeys(storage: Storage, keys: string[]) {
+  const listed = new Set(await storage.getAllKeys());
+  const missing = keys.filter((key) => !listed.has(key));
+  const values = new Map(missing.length ? await storage.multiGet(missing) : []);
+  if (missing.some((key) => !values.has(key))) throw Error('Incomplete deletion check');
+  return keys.filter((key) => listed.has(key) || values.get(key) !== null);
 }
 
 // A published draft can supersede a v2 draft, never a personal profile.
@@ -216,9 +239,9 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       current = null;
       unconfirmed = finishRemoval = undefined;
       migrating = !!snapshot;
-      // Staging may have been interrupted before the manifest was published.
-      pendingRemoval = (await storage.getAllKeys()).filter((key) => abandoned(key, prefix));
-      await cleanup().catch(() => {});
+      // A shard's prefix and age cannot distinguish a detached member from
+      // another writer's staged revision. Only retire explicitly known keys.
+      pendingRemoval = [];
       return snapshot as (Snapshot & { version: 2 }) | null;
     }
     const manifest: Manifest = JSON.parse(json);
@@ -263,11 +286,8 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     current = manifest;
     unconfirmed = finishRemoval = undefined;
     migrating = false;
-    const live = new Set(keys);
     pendingRemoval = all.filter(
-      (key) =>
-        (id === firstId && (key === oldKey || (key === legacyKey && !!manifest.data))) ||
-        (!live.has(key) && abandoned(key, prefix)),
+      (key) => id === firstId && (key === oldKey || (key === legacyKey && !!manifest.data)),
     );
     await cleanup().catch(() => {});
     return manifest;
@@ -356,7 +376,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       // AsyncStorage on web settles in microtasks. Keep the commit in the same
       // event turn, even when the user reloads immediately after a tap.
       const commit = async () => {
-        if (slot) await slot.check();
+        if (slot) await slot.check('publish');
         if ((await storage.getItem(head)) !== stored) throw Error('Body data changed during save');
         attempted = true;
         try {
@@ -409,15 +429,24 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
         (key) => (raw !== null && key === oldKey) || (saved.data && key === legacyKey),
       );
       if (copies.length) {
-        if ((await removeBatch(copies)).length) throw Error('Cannot retire older copies');
+        if ((await removeBatch(storage, copies)).length) throw Error('Cannot retire older copies');
         if (slot) await slot.check();
       }
     }
     // Never mix the header and shards in one non-atomic batch. While the
     // header exists every referenced shard must remain readable on restart.
-    const shards = saved.data ? keys.filter((key) => key.startsWith(prefix)) : [];
+    const settle = saved.data && raw && slot ? await slot.authorizeRemoval(raw) : undefined;
+    // The legacy, unscoped standalone reset also removes unpublished keys.
+    // A member confirmation only covers its actual manifest.
+    const shards =
+      !saved.data || slot || !raw
+        ? []
+        : scope === undefined
+          ? keys.filter((key) => key.startsWith(prefix))
+          : Object.values<string[]>(saved.parts).flat();
+    if (shards.some((key) => !key.startsWith(prefix))) throw Error('Invalid shard owner');
     for (let attempt = 0; ; attempt++) {
-      if (saved.data) finishRemoval = () => finish(target, shards);
+      if (saved.data) finishRemoval = () => finish(target, shards, settle);
       try {
         await storage.multiRemove([target]);
         // A draft has no dependent shards. Acknowledgement of this single
@@ -432,32 +461,21 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       if (observed === null) break;
       if (observed !== (raw ?? fallback)) throw new RemovalUnconfirmed();
       finishRemoval = undefined;
-      if (!saved.data || attempt) throw Error('Header deletion refused');
+      if (!saved.data || attempt) {
+        await settle?.(false);
+        throw Error('Header deletion refused');
+      }
       if (slot) await slot.check();
     }
-    await finish(target, shards);
+    await finish(target, shards, settle);
   }
 
-  async function removeBatch(keys: string[]) {
-    try {
-      await storage.multiRemove(keys);
-    } catch {
-      // Web batches may apply only a subset or lose the entire reply.
-    }
-    const remaining = new Set(await storage.getAllKeys());
-    return keys.filter((key) => remaining.has(key));
-  }
-
-  async function finish(target: string, shards: string[]) {
+  async function finish(target: string, shards: string[], settle?: SettleRemoval) {
     // Retry only the original list. A replacement using the same member ID
     // must never be included in a cleanup after an interrupted deletion.
     try {
-      let rest = shards;
-      for (let attempt = 0; rest.length && attempt < 2; attempt++) {
-        if ((await storage.getItem(target)) !== null) throw new RemovalUnconfirmed();
-        rest = await removeBatch(rest);
-      }
-      if (rest.length) throw new RemovalUnconfirmed();
+      if (settle) await settle(true);
+      else await removeDetached(storage, target, shards);
     } catch {
       throw new RemovalUnconfirmed();
     }

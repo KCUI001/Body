@@ -6,6 +6,9 @@ import {
   legacyKey,
   memberPrefix,
   oldKey,
+  remainingKeys,
+  removeBatch,
+  removeDetached,
   RemovalScope,
   Snapshot,
   Storage,
@@ -27,11 +30,41 @@ export class PrivacyChanged extends Error {
 }
 type Header = { id: string; order: number; name: string | null; avatarId?: AvatarId; raw: string };
 
+// The receipt contains only the publishing revision and immutable shard IDs.
+// Never accept arbitrary storage keys, including another member's namespace.
+const removalPrefix = '@body:removal:';
+const validId = (id: string) => id === firstId || /^m[a-z0-9]+-[a-z0-9]+$/.test(id);
+function removalParts(id: string, receipt: string) {
+  const [owner, revision, ...suffixes]: unknown[] = JSON.parse(receipt);
+  if (
+    owner !== id ||
+    !validId(id) ||
+    typeof revision !== 'string' ||
+    !/^[a-z0-9]+-[a-z0-9]+$/.test(revision) ||
+    !suffixes.length ||
+    new Set(suffixes).size !== suffixes.length ||
+    suffixes.some((k) => typeof k !== 'string' || !/^[a-z0-9]+-[a-z0-9]+:\d+$/.test(k))
+  )
+    throw Error('Invalid deletion receipt');
+  return suffixes.map((k) => headFor(id) + ':part:' + k);
+}
+
+function receiptFor(id: string, raw: string) {
+  const { revision, parts } = JSON.parse(raw);
+  const prefix = headFor(id) + ':part:';
+  const keys = Object.values<string[]>(parts).flat();
+  if (!keys.length) return null;
+  if (keys.some((key) => !key.startsWith(prefix))) throw Error('Invalid shard owner');
+  const receipt = JSON.stringify([id, revision, ...keys.map((key) => key.slice(prefix.length))]);
+  removalParts(id, receipt);
+  return receipt;
+}
+
 // The v3 manifests themselves are the index. A switch republishes just the
 // destination manifest with a higher order. Deleting it reveals the previous
 // selection, including when abandoning a draft after a restart.
-async function index(storage: Storage) {
-  const keys = await storage.getAllKeys();
+async function index(storage: Storage, knownKeys?: readonly string[]) {
+  const keys = knownKeys ?? (await storage.getAllKeys());
   const heads = keys.filter(
     (k) =>
       k === headFor(firstId) || (k.startsWith(memberPrefix) && !k.slice(memberPrefix.length).includes(':')),
@@ -48,7 +81,7 @@ async function index(storage: Storage) {
         version !== 3 ||
         !revision ||
         (!data && !draft) ||
-        (id !== firstId && !/^m[a-z0-9]+-[a-z0-9]+$/.test(id)) ||
+        !validId(id) ||
         (!member ? id !== firstId : member.id !== id || !Number.isSafeInteger(member.order) || order < 1)
       )
         throw Error('Invalid member');
@@ -184,6 +217,24 @@ function browserWriter() {
       await acquire(false);
       return token.split(':')[1];
     },
+    // Keep the authorization with the publication lock, independent of a
+    // renderer's possibly stale (or externally edited) localStorage.
+    proof(key: string, value?: string | null) {
+      return new Promise<string | undefined>((resolve, reject) => {
+        const db = connection;
+        if (!db || !owner) throw Error('Writer released');
+        const tx = db.transaction('mutex', 'readwrite');
+        const store = tx.objectStore('mutex');
+        if (value === null) store.delete(key);
+        else if (value !== undefined) store.put(value, key);
+        const read = store.get(key);
+        tx.onabort = () => reject(Error('Cannot verify deletion'));
+        tx.oncomplete = () => {
+          if (!owner || db !== connection) reject(Error('Writer released'));
+          else resolve(read.result);
+        };
+      });
+    },
     record(revision?: string) {
       // AsyncStorage on web settles in microtasks. Queue the token as
       // soon as the manifest is published, even if later cleanup fails.
@@ -238,8 +289,9 @@ export function createFamilyStore(storage: Storage) {
     }
   }
 
-  async function check(expected = rows) {
-    const actual = await index(storage);
+  async function check(expected = rows, publishing?: string) {
+    const keys = await storage.getAllKeys();
+    const actual = await index(storage, keys);
     if (
       (!writer && generation !== generations.get(storage)) ||
       actual.length !== expected.length ||
@@ -250,6 +302,68 @@ export function createFamilyStore(storage: Storage) {
     ) {
       throw Error('Body family changed in another session');
     }
+    // Don't publish a replacement over an interrupted removal (including
+    // a new first member created without restarting the app).
+    if (!publishing) return;
+    const creating = !actual.some((row) => row.id === publishing);
+    const listed = keys.includes(removalPrefix + publishing);
+    if (!creating && !listed) return;
+    const receipt = await storage.getItem(removalPrefix + publishing);
+    if (receipt !== null) await settle(publishing, receipt, creating);
+    else if (listed) throw Error('Missing deletion receipt');
+  }
+
+  // Native publications and transitions share exclusive(). Keep a separate
+  // confirmation there too: a lone, altered or partially written list never
+  // grants permission to remove a shard.
+  async function proof(id: string, value?: string | null) {
+    const key = '@body:confirmed:' + id;
+    if (writer) return writer.proof(key, value);
+    if (value === null) await removeBatch(storage, [key]);
+    else if (value !== undefined) await storage.setItem(key, value);
+    return (await storage.getItem(key)) ?? undefined;
+  }
+
+  async function settle(id: string, receipt: string, detached?: boolean) {
+    const key = removalPrefix + id;
+    const parts = removalParts(id, receipt);
+    const confirmed = await proof(id);
+    const stored = await storage.getItem(key);
+    if ((stored !== null && stored !== receipt) || (confirmed !== undefined && confirmed !== receipt))
+      throw Error('Deletion receipt changed');
+    const active = await index(storage);
+    const head = await storage.getItem(headFor(id));
+    if (head !== null) {
+      // Interrupted before the header was removed. Even a previously
+      // confirmed operation must never resume deletion of a live member.
+      if (detached || active.find((row) => row.id === id)?.raw !== head || receiptFor(id, head) !== receipt)
+        throw Error('Member replaced');
+    } else {
+      if (detached === false || active.some((row) => row.id === id)) throw Error('Header changed');
+      const live = new Set(active.flatMap((row) => Object.values(JSON.parse(row.raw).parts).flat()));
+      const rest = await remainingKeys(storage, parts);
+      if (rest.length && (stored !== receipt || confirmed !== receipt || rest.some((k) => live.has(k))))
+        throw Error('Cannot prove detached ownership');
+      await removeDetached(storage, headFor(id), rest);
+    }
+    // Retire authorization first. A crash between these two operations
+    // leaves only a harmless receipt, with no data left to remove.
+    if (confirmed !== undefined && (await proof(id, null)) !== undefined) throw Error('Cannot retire proof');
+    if (stored !== null && (await removeBatch(storage, [key])).length) throw Error('Cannot retire receipt');
+  }
+
+  async function authorizeRemoval(id: string, raw: string) {
+    if (rows.find((row) => row.id === id)?.raw !== raw) throw Error('Deletion target changed');
+    const receipt = receiptFor(id, raw);
+    if (!receipt) return;
+    const key = removalPrefix + id;
+    const previous = await storage.getItem(key);
+    if (previous !== null && previous !== receipt) throw Error('Unresolved deletion');
+    await storage.setItem(key, receipt);
+    if ((await proof(id, receipt)) !== receipt || (await storage.getItem(key)) !== receipt)
+      throw Error('Cannot verify deletion receipt');
+    await check();
+    return (detached: boolean) => settle(id, receipt, detached);
   }
 
   function slot(id: string, order: number) {
@@ -257,7 +371,8 @@ export function createFamilyStore(storage: Storage) {
     return createLocalStore(storage, {
       id,
       order,
-      check,
+      check: (phase) => check(rows, phase === 'publish' ? id : undefined),
+      authorizeRemoval: (raw) => authorizeRemoval(id, raw),
       uncertain() {
         if (writer) writer.record();
         else {
@@ -290,7 +405,8 @@ export function createFamilyStore(storage: Storage) {
     // profile, but cannot safely publish any changes.
     await writer?.open().catch(() => {});
     generation = generations.get(storage);
-    rows = await index(storage);
+    const keys = await storage.getAllKeys();
+    rows = await index(storage, keys);
     if (
       rows.some((r, i) => i > 0 && (r.name === null || rows[i - 1].order === r.order)) ||
       (rows.length > 1 && rows[0].id === firstId && rows[0].name === null)
@@ -298,6 +414,21 @@ export function createFamilyStore(storage: Storage) {
       throw Error('Invalid member order');
     old = rows.length ? null : await storage.getItem(oldKey);
     legacy = reviewing() ? await storage.getItem(legacyKey) : null;
+    for (const key of keys) {
+      if (!key.startsWith(removalPrefix)) continue;
+      const owner = key.slice(removalPrefix.length);
+      if (!validId(owner)) continue;
+      try {
+        await writer?.edit();
+        await check();
+        const receipt = await storage.getItem(key);
+        if (receipt !== null) await settle(owner, receipt);
+      } catch {
+        // Preserve the receipt for the next open and keep siblings usable.
+        // With no members left, require a retry before reusing the first ID.
+        if (!rows.length && owner === firstId) throw Error('Unresolved deletion');
+      }
+    }
     const id = rows[0]?.id ?? firstId;
     const store = slot(id, rows[0]?.order || 1);
     const saved = await store.read();

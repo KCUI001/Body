@@ -577,6 +577,12 @@ for (const mode of ['分片部分失败', '头删除后读回失败', '分片清
         }
         return;
       }
+      if (keys.length === 1 && ['@body:confirmed:default', '@body:removal:default'].includes(keys[0])) {
+        // The two non-data receipts may only be retired after all shards.
+        assert.ok(parts.every((key) => !map.has(key)));
+        await remove(keys);
+        throw Error('lost');
+      }
       assert.ok(keys.every((k) => parts.includes(k)));
       await remove(keys.filter((k) => mode === '分片清完丢应答' || k !== parts[0]));
       throw Error('partial');
@@ -623,6 +629,168 @@ test('A1 返修 • 清理未确认时重建同键成员，原页再删和排队
   assert.deepEqual(map, before);
   assert.ok(await fresh().erase());
   assert.equal(map.size, 0);
+});
+
+const receipt = '@body:removal:default';
+const proof = '@body:confirmed:default';
+
+test('A1 中断 • 持续部分失败保留凭据，重开只补删原索引分片，保留同名前缀的暂存和家人', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  s().patch({ habits: { '2026-11-01': { 饮水: true } } });
+  await s().flushDraft();
+  const b = await add(s, '乙');
+  assert.ok(await s().switchMember(a));
+  const parts = assertPublished(map, first, '甲');
+  assert.ok(parts.length > 1);
+  map.set(first + ':part:1-abc:0', '同前缀的过期暂存');
+  map.set(headFor(b) + ':part:1-def:0', '家人的暂存');
+  map.set('保留', '其他');
+  const kept = new Map([...map].filter(([k]) => k !== first && !parts.includes(k)));
+  const remove = storage.multiRemove;
+  let attempts = 0;
+  storage.multiRemove = async (keys) => {
+    await remove(keys.filter((k) => k !== parts[0]));
+    if (keys.includes(parts[0])) {
+      attempts++;
+      throw Error('busy');
+    }
+  };
+  assert.equal(await s().erase(), false);
+  assert.ok(s().removalUnconfirmed);
+  const interrupted = new Map(map);
+  assert.equal(map.get(proof), map.get(receipt));
+  assert.deepEqual(
+    JSON.parse(map.get(receipt)).slice(2),
+    parts.map((k) => k.slice((first + ':part:').length)),
+  );
+  assert.equal(map.has(first), false);
+  assert.ok(map.has(parts[0]));
+  assert.ok(parts.slice(1).every((k) => !map.has(k)));
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await open())().activeId, b);
+    assert.deepEqual(map, interrupted);
+  }
+  assert.equal(attempts, 6);
+  storage.multiRemove = remove;
+  assert.equal((await open())().activeId, b);
+  assert.deepEqual(map, kept);
+  assert.ok(await s().erase());
+  assert.deepEqual(map, kept);
+});
+
+test('A1 中断 • 列键遗漏不能误报已清，未完成前不可直接复用首人 ID', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  await add(s, '乙');
+  assert.ok(await s().switchMember(a));
+  const [part] = assertPublished(map, first, '甲');
+  const { getAllKeys, multiRemove } = storage;
+  storage.multiRemove = (keys) => multiRemove(keys.filter((k) => k !== part));
+  storage.getAllKeys = async () => (await getAllKeys()).filter((k) => k !== part);
+  assert.equal(await s().erase(), false);
+  assert.ok(s().removalUnconfirmed);
+  const fresh = await open();
+  assert.equal(fresh().profile.name, '乙');
+  assert.ok(await fresh().erase());
+  assert.equal((await open())().failed, true);
+  await fresh().activate(profile('丙'));
+  await fresh().retry();
+  assert.ok(fresh().unsaved);
+  assert.deepEqual(new Set(map.keys()), new Set([part, receipt, proof]));
+  Object.assign(storage, { getAllKeys, multiRemove });
+  await fresh().retry();
+  assert.equal(fresh().unsaved, false);
+  const current = assertPublished(map, first, '丙');
+  assert.deepEqual(new Set(map.keys()), new Set([first, ...current]));
+  assert.ok(!map.has(part));
+  const before = new Map(map);
+  assert.equal(await s().erase(), false);
+  assert.deepEqual(map, before);
+  assert.equal((await open())().profile.name, '丙');
+});
+
+test('A1 中断 • 凭据未写全、头仍存在或删除应答丢失，重开只核销已完成的步骤', async () => {
+  for (const fault of ['拒写凭据', '确认写完丢应答', '拒删头且读回失败', '清完分片后中断']) {
+    const { storage, open, map } = device();
+    const s = await open();
+    await add(s, '甲');
+    const before = new Map(map);
+    const { setItem, getItem, multiRemove } = storage;
+    storage.setItem = async (key, value) => {
+      if (key === proof && fault === '拒写凭据') throw Error('quota');
+      await setItem(key, value);
+      if (key === proof && fault === '确认写完丢应答') throw Error('lost');
+    };
+    storage.multiRemove = async (keys) => {
+      if (fault === '清完分片后中断' && keys.includes(receipt)) throw Error('busy');
+      if (fault === '拒删头且读回失败' && keys.includes(first)) {
+        storage.getItem = async () => {
+          throw Error('offline');
+        };
+        throw Error('busy');
+      }
+      await multiRemove(keys);
+    };
+    assert.equal(await s().erase(), false);
+    Object.assign(storage, { setItem, getItem, multiRemove });
+    const fresh = await open();
+    if (fault === '清完分片后中断') {
+      assert.ok(s().removalUnconfirmed);
+      assert.equal(fresh().activeId, null);
+      assert.equal(map.size, 0);
+    } else {
+      assert.equal(fresh().activeId, 'default');
+      assert.deepEqual(map, before);
+      assert.ok(await fresh().erase());
+      assert.equal(map.size, 0);
+    }
+  }
+});
+
+test('A1 中断 • 伪造、越界、复用旧凭据或另有引用，均不授权清分片', async () => {
+  const { map, storage, open } = device();
+  const s = await open();
+  const a = await add(s, '甲');
+  const b = await add(s, '乙');
+  assert.ok(await s().switchMember(a));
+  const [part] = assertPublished(map, first, '甲');
+  const header = JSON.parse(map.get(first));
+  const remove = storage.multiRemove;
+  storage.multiRemove = (keys) => remove(keys.filter((key) => key !== part));
+  assert.equal(await s().erase(), false);
+  storage.multiRemove = remove;
+  const detached = new Map(map);
+  const other = headFor(b);
+  const staged = first + ':part:1-staged:0';
+  const permit = JSON.parse(map.get(receipt));
+  for (const alter of [
+    () => map.set(receipt, '{'),
+    () => map.delete(proof),
+    () => map.set(receipt, JSON.stringify([...permit, '1-staged:0'])),
+    () => map.set(receipt, JSON.stringify(['default', permit[1], '1-staged:0'])),
+    () => {
+      const invalid = JSON.stringify([...permit, other, oldKey, legacyKey]);
+      map.set(proof, invalid);
+      map.set(receipt, invalid);
+    },
+    () => map.set(first, JSON.stringify({ ...header, revision: '2-new' })),
+    () => {
+      const member = JSON.parse(map.get(other));
+      member.parts.custom = [part];
+      map.set(other, JSON.stringify(member));
+    },
+  ]) {
+    map.clear();
+    for (const [key, value] of detached) map.set(key, value);
+    map.set(staged, '别的写入');
+    alter();
+    const before = new Map(map);
+    await open();
+    assert.deepEqual(map, before);
+  }
 });
 
 test('A1 • 旧档回填不等于落盘草稿，未同意、保存失败和删除失败均保留原件', async () => {
