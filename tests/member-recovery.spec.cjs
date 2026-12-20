@@ -1177,3 +1177,377 @@ test('A1 暂停恢复 • 仅有启用头和前序版本凭据时重试只做核
   await expect(page.getByText('已暂停使用健康档案')).toBeVisible();
   expect(await privacyState(page)).toEqual({ ...prior, raw });
 });
+
+// Open the second tab before the drink edit. Its profile and weight are
+// equal but independently decoded, so re-staging the weight is observable.
+async function watchPeerPause(page, mode, key) {
+  await page.addInitScript(() => {
+    window.arrival = { session: { ...sessionStorage }, raw: { ...localStorage } };
+  });
+  await page.evaluate(
+    async ({ mode, key }) => {
+      const events = (window.peerEvents = []);
+      const set = Storage.prototype.setItem;
+      let rejectOnce = mode === '拒写后重试';
+      Storage.prototype.setItem = function (k, value) {
+        if (this === localStorage) {
+          events.push(k);
+          if (rejectOnce && k === key && JSON.parse(value).paused) {
+            rejectOnce = false;
+            events.push('refused');
+            throw new DOMException('Injected failure', 'QuotaExceededError');
+          }
+        }
+        return set.apply(this, arguments);
+      };
+      if (!mode.endsWith('刷新') && mode !== '升级阻塞') return;
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function () {
+        const req = open.apply(this, arguments);
+        req.addEventListener('blocked', () => events.push('blocked'));
+        if (typeof arguments[1] === 'number') events.push('upgrade');
+        return req;
+      };
+      await new Promise((resolve, reject) => {
+        const req = indexedDB.open('body-publication-lock');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const store = db.transaction('mutex', 'readonly').objectStore('mutex');
+          let reading = true;
+          window.endRead = () => {
+            reading = false;
+            db.close();
+          };
+          db.onversionchange = () => {
+            events.push('versionchange');
+            // A closing connection can finish its current transaction.
+            if (mode !== '升级阻塞') db.close();
+          };
+          addEventListener('pagehide', () => {
+            events.push(reading ? 'reading' : 'released');
+            window.endRead();
+            if (mode.endsWith('刷新')) sessionStorage.setItem('peer-order', JSON.stringify(events));
+          });
+          setTimeout(window.endRead, 5000);
+          function read() {
+            const item = store.get(0);
+            item.onerror = () => reject(item.error);
+            item.onsuccess = () => {
+              resolve();
+              if (reading) read();
+            };
+          }
+          read();
+        };
+      });
+    },
+    { mode, key },
+  );
+}
+
+for (const second of [false, true])
+  for (const locks of [true, false])
+    for (const mode of ['首次', '短读刷新', '响应升级后刷新', '拒写后重试', '升级阻塞', '打卡后才开页']) {
+      test(`A1 双窗暂停 • ${mode} · ${second ? '乙' : '甲'} · Web Locks ${locks}`, async ({
+        page,
+        context,
+      }, info) => {
+        if (!locks)
+          await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+        await family(page, !second);
+        const name = second ? '虚构乙' : '虚构甲';
+        if (mode === '响应升级后刷新') {
+          await mine(page);
+          await usage(page).click();
+          await expect(usage(page)).toBeEnabled();
+          await usage(page).click();
+          await expect(usage(page)).toBeChecked();
+          await page.getByRole('tab', { name: '今日', exact: true }).click();
+        }
+        const initial = await raw(page);
+        const key = second ? Object.keys(initial).find((k) => /^@body:member:[^:]+$/.test(k)) : head;
+        const original = JSON.parse(initial[key]);
+        const [weight] = Object.values(original.parts).flat();
+        const [day] = Object.keys(JSON.parse(initial[weight]));
+        expect(JSON.parse(initial[weight])).toEqual({ [day]: { weight: second ? 62 : 67 } });
+        const peer = await context.newPage();
+        const open = async () => {
+          await peer.goto('/');
+          await active(peer, name);
+          await mine(peer);
+          await expect(usage(peer)).toBeChecked();
+        };
+        if (mode !== '打卡后才开页') await open();
+        await drink(page).click();
+        await expect(drink(page)).toBeChecked();
+        await page.waitForFunction(
+          (k) => Object.values(JSON.parse(localStorage[k]).parts).flat().length === 2,
+          key,
+        );
+        if (mode === '打卡后才开页') await open();
+        const prior = await privacyState(peer);
+        const base = JSON.parse(prior.raw[key]);
+        const [water] = base.parts['habits:' + day.slice(0, 7)];
+        const epoch = prior.token.split(':')[0];
+        expect(prior.token).toBe(epoch + ':' + base.revision);
+        expect(base.revision).not.toBe(original.revision);
+        expect(prior.raw).toEqual({
+          ...initial,
+          [key]: prior.raw[key],
+          [water]: JSON.stringify({ [day]: { 饮水: true } }),
+        });
+        await watchPeerPause(peer, mode, key);
+        await usage(peer).click();
+        let events, arrival;
+        if (mode.endsWith('刷新')) {
+          if (mode === '响应升级后刷新')
+            await peer.waitForFunction(() => window.peerEvents.includes('versionchange'));
+          await peer.reload();
+          await active(peer, name);
+          arrival = await peer.evaluate(() => {
+            const { 'peer-order': order, ...session } = window.arrival.session;
+            sessionStorage.removeItem('peer-order');
+            return {
+              events: JSON.parse(order),
+              session,
+              raw: window.arrival.raw,
+              nav: navigation.currentEntry.key,
+            };
+          });
+          events = arrival.events;
+          expect(events).toContain('upgrade');
+          expect(events.at(-1)).toBe('reading');
+          expect(events).not.toContain('blocked');
+          if (mode === '响应升级后刷新') {
+            expect(events).toContain('versionchange');
+            expect(base.privacyRevision).toBe(original.revision);
+          }
+          expect(arrival.raw).toEqual(prior.raw);
+          expect(Object.keys(arrival.session)).toEqual(['@body:handover']);
+          expect(JSON.parse(arrival.session['@body:handover'])).toEqual({
+            id: base.member.id,
+            epoch,
+            entry: arrival.nav + ':' + base.revision,
+            revision: base.revision,
+            ...(base.privacyRevision && { privacyRevision: base.privacyRevision }),
+            changes: {},
+            paused: true,
+          });
+        } else {
+          if (mode === '拒写后重试' || mode === '升级阻塞') {
+            await expect(peer.getByText(/本机暂停设置未确认/)).toBeVisible();
+            await expect(usage(peer)).toBeDisabled();
+            await expect(usage(peer)).not.toBeChecked();
+            events = await peer.evaluate(() => {
+              window.endRead?.();
+              return window.peerEvents;
+            });
+            expect(events).toEqual(
+              mode === '升级阻塞' ? ['upgrade', 'versionchange', 'blocked'] : [key, 'refused'],
+            );
+            expect(await privacyState(peer)).toEqual(prior);
+            await press(peer, '重试保存');
+          }
+          await expect(usage(peer)).toBeEnabled();
+          await expect(usage(peer)).not.toBeChecked();
+          await expect(button(peer, '重试保存')).toHaveCount(0);
+          events = await peer.evaluate(() => window.peerEvents);
+          expect(events.filter((e) => e.startsWith('@body:'))).toEqual(
+            mode === '拒写后重试' ? [key, key] : [key],
+          );
+          await peer.reload();
+          await active(peer, name);
+        }
+        await expect(peer.getByText('已暂停使用健康档案')).toBeVisible();
+        await expect(drink(peer)).toHaveCount(0);
+        const paused = await privacyState(peer);
+        const saved = JSON.parse(paused.raw[key]);
+        expect(saved).toEqual({
+          ...base,
+          paused: true,
+          revision: saved.revision,
+          privacyRevision: saved.revision,
+        });
+        expect(saved.revision).not.toBe(base.revision);
+        expect(paused).toEqual({
+          raw: { ...prior.raw, [key]: paused.raw[key] },
+          keys: [0, 1],
+          token: epoch + ':' + saved.revision,
+          session: {},
+        });
+        const fresh = await context.newPage();
+        await fresh.goto('/');
+        await active(fresh, name);
+        await expect(fresh.getByText('已暂停使用健康档案')).toBeVisible();
+        await expect(drink(fresh)).toHaveCount(0);
+        expect(await privacyState(fresh)).toEqual(paused);
+        await mine(fresh);
+        await usage(fresh).click();
+        await expect(usage(fresh)).toBeChecked();
+        const enabled = await privacyState(fresh);
+        const resumed = JSON.parse(enabled.raw[key]);
+        expect(resumed).toEqual({ ...base, revision: resumed.revision, privacyRevision: resumed.revision });
+        expect(resumed.revision).not.toBe(saved.revision);
+        expect(enabled.raw).toEqual({ ...prior.raw, [key]: enabled.raw[key] });
+        expect(enabled.token).toBe(epoch + ':' + resumed.revision);
+        await fresh.reload();
+        const stretch = fresh.getByRole('checkbox', { name: '拉伸', exact: true });
+        await expect(drink(fresh)).toBeChecked();
+        await stretch.click();
+        await fresh.reload();
+        await expect(stretch).toBeChecked();
+        await expect(drink(fresh)).toBeChecked();
+        const final = await privacyState(fresh);
+        const last = JSON.parse(final.raw[key]);
+        const [both] = last.parts['habits:' + day.slice(0, 7)];
+        expect(last.revision).not.toBe(resumed.revision);
+        expect(last.privacyRevision).toBe(resumed.revision);
+        expect(last.parts).toEqual({ ...base.parts, ['habits:' + day.slice(0, 7)]: [both] });
+        expect(JSON.parse(final.raw[both])).toEqual({ [day]: { 饮水: true, 拉伸: true } });
+        expect(final).toEqual({
+          raw: { ...initial, [key]: final.raw[key], [both]: final.raw[both] },
+          token: epoch + ':' + last.revision,
+          keys: [0, 1],
+          session: {},
+        });
+        await require('node:fs/promises').writeFile(
+          info.outputPath('peer-result.json'),
+          JSON.stringify({ initial, prior, arrival, events, paused, enabled, final }),
+        );
+      });
+    }
+
+test('A1 双窗暂停 • 保留另一页已保存的饮水和草稿，拒收本页失败的草稿', async ({ page, context }, info) => {
+  await setup(page);
+  await press(page, '生成我的计划');
+  await active(page, '虚构甲');
+  const peer = await context.newPage();
+  await peer.goto('/');
+  await active(peer, '虚构甲');
+  await mine(peer);
+  await press(peer, '编辑档案');
+  await peer.evaluate((head) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === head && JSON.parse(v).draft?.profile.name === '失败草稿') {
+        Storage.prototype.setItem = write;
+        throw new DOMException('Injected failure', 'QuotaExceededError');
+      }
+      return write.apply(this, arguments);
+    };
+  }, head);
+  await peer.getByLabel('称呼', { exact: true }).fill('失败草稿');
+  await expect(button(peer, '重试保存草稿')).toBeVisible();
+  await press(peer, '返回');
+  await drink(page).click();
+  await expect(drink(page)).toBeChecked();
+  await mine(page);
+  await press(page, '编辑档案');
+  await page.getByLabel('称呼', { exact: true }).fill('已存草稿');
+  await page.waitForFunction((k) => JSON.parse(localStorage[k]).draft?.profile.name === '已存草稿', head);
+  const prior = await privacyState(page);
+  const base = JSON.parse(prior.raw[head]);
+  expect(
+    Object.values(base.parts)
+      .flat()
+      .map((k) => prior.raw[k])
+      .join(''),
+  ).toContain('"饮水":true');
+  await usage(peer).click();
+  await expect(usage(peer)).toBeEnabled();
+  await expect(usage(peer)).not.toBeChecked();
+  await expect(button(peer, '重试保存')).toBeVisible();
+  await peer.reload();
+  await expect(peer.getByText('已暂停使用健康档案')).toBeVisible();
+  const result = await privacyState(peer);
+  const saved = JSON.parse(result.raw[head]);
+  expect(saved).toEqual({ ...base, paused: true, revision: saved.revision, privacyRevision: saved.revision });
+  expect(saved.draft.profile.name).toBe('已存草稿');
+  expect(result).toEqual({
+    ...prior,
+    token: prior.token.split(':')[0] + ':' + saved.revision,
+    raw: { ...prior.raw, [head]: result.raw[head] },
+  });
+  await require('node:fs/promises').writeFile(
+    info.outputPath('peer-draft.json'),
+    JSON.stringify({ prior, result }),
+  );
+});
+
+for (const operation of ['切换成员', '删除后同 ID 重建', '暂停后重新启用']) {
+  test('A1 双窗暂停 • 早开页失权和重复交接不能覆盖' + operation, async ({ page, context }, info) => {
+    await setup(page);
+    await press(page, '生成我的计划');
+    await active(page, '虚构甲');
+    const early = await context.newPage();
+    await early.goto('/');
+    await active(early, '虚构甲');
+    await mine(early);
+    const prior = await privacyState(early);
+    await drink(page).click();
+    await expect(drink(page)).toBeChecked();
+    const ticked = await privacyState(page);
+    const consent = operation === '暂停后重新启用';
+    const adding = operation === '切换成员';
+    if (consent) {
+      await mine(page);
+      await usage(page).click();
+      await expect(usage(page)).toBeEnabled();
+      await usage(page).click();
+      await expect(usage(page)).toBeChecked();
+    } else {
+      if (adding) {
+        await press(page, '切换档案，当前为虚构甲');
+        await press(page, '添加家人');
+      } else {
+        await mine(page);
+        await press(page, '删除当前档案');
+        await press(page, '确认永久删除');
+        await press(page, '开始建档');
+      }
+      await press(page, '同意并继续');
+      await page.getByLabel('称呼', { exact: true }).fill('虚构乙');
+      for (let n = 0; n < 4; n++) await press(page, '下一步');
+      await press(page, adding ? '完成家人建档' : '生成我的计划');
+      await active(page, '虚构乙');
+    }
+    const latest = await privacyState(page);
+    const key = adding ? Object.keys(latest.raw).find((k) => /^@body:member:[^:]+$/.test(k)) : head;
+    const current = JSON.parse(latest.raw[key]);
+    const old = JSON.parse(ticked.raw[head]);
+    if (consent) {
+      expect(current.privacyRevision).not.toBe(old.privacyRevision);
+    } else {
+      expect(latest.token.split(':')[0]).not.toBe(prior.token.split(':')[0]);
+      await usage(early).click();
+      await expect(early.getByText(/本机暂停设置未确认/)).toBeVisible();
+      await expect(usage(early)).toBeDisabled();
+      await press(early, '重试保存');
+      await expect(early.getByText(/本机暂停设置未确认/)).toBeVisible();
+      expect(await privacyState(early)).toEqual(latest);
+    }
+    // Give the stale request even the new head and this tab's exact navigation
+    // key. It still has neither a new epoch nor a new consent period.
+    const item = {
+      id: old.member.id,
+      epoch: prior.token.split(':')[0],
+      revision: current.revision,
+      privacyRevision: old.privacyRevision,
+      changes: {},
+      paused: true,
+    };
+    await early.evaluate((item) => {
+      item.entry = navigation.currentEntry.key + ':' + item.revision;
+      sessionStorage.setItem('@body:handover', JSON.stringify(item));
+    }, item);
+    await early.reload();
+    await active(early, consent ? '虚构甲' : '虚构乙');
+    await expect(drink(early)).toBeVisible();
+    expect(await privacyState(early)).toEqual(latest);
+    await require('node:fs/promises').writeFile(
+      info.outputPath('stale-peer.json'),
+      JSON.stringify({ prior, ticked, latest, item }),
+    );
+  });
+}

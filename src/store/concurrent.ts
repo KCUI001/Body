@@ -98,6 +98,10 @@ export function protection(base: Snapshot, ours: Snapshot): Protection | undefin
 export function reconcile(base: Snapshot | null, ours: Snapshot, latest: Snapshot): Snapshot {
   if (!base?.data || !ours.data || !latest.data) return conflict();
   if (latest.paused !== base.paused) return conflict();
+  // A privacy-only save (including retry) keeps the base slices. Even
+  // when only habits advanced, the latest references own the saved shards.
+  if (ours.paused !== base.paused && ours.data === base.data && ours.draft === base.draft)
+    return { data: latest.data, draft: latest.draft, paused: ours.paused };
   const before = content(base);
   const habits = combineHabits(base.data.habits, ours.data.habits, latest.data.habits);
   let result = latest;

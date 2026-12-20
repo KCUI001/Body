@@ -1,6 +1,6 @@
 import type { Data } from './body';
 import { applyProtection, combineHabits, protection } from './concurrent';
-import { headFor, Snapshot, validateMember } from './local';
+import { headFor, Snapshot, validateMember, validRevision } from './local';
 
 // A reload can destroy the second tab while it is still obtaining write
 // access. Keep only the edits in flight, scoped to this tab, for one reload.
@@ -37,17 +37,32 @@ export function remember(target: Target, base: Snapshot, next: Snapshot) {
     }
   try {
     const current = JSON.parse(localStorage.getItem(headFor(target.id)) ?? 'null');
-    if (
-      !current ||
-      current.privacyRevision !== target.privacyRevision ||
-      current.paused !== base.paused ||
-      (privacy && current.revision !== target.revision)
-    )
+    if (!current || current.privacyRevision !== target.privacyRevision || current.paused !== base.paused)
       return;
+    let revision = target.revision;
+    if (privacy && current.revision !== revision) {
+      // Only a restriction can follow a peer's ordinary edit. Bind it to
+      // this exact head. Reload still verifies the epoch, data and ownership.
+      if (
+        next.paused !== true ||
+        current.paused !== false ||
+        current.version !== 3 ||
+        !current.data ||
+        current.member?.id !== target.id ||
+        !Number.isSafeInteger(current.member.order) ||
+        current.member.order < 1 ||
+        !validRevision(current.revision) ||
+        (current.privacyRevision !== undefined && !validRevision(current.privacyRevision)) ||
+        current.revision === current.privacyRevision
+      )
+        return;
+      revision = current.revision;
+    }
     sessionStorage.setItem(
       key,
       JSON.stringify({
         ...target,
+        revision,
         // Navigation keys survive a second reload. Bind this handover to
         // the observed head as well, even when merging an older input.
         entry: slot.entry + ':' + current.revision,

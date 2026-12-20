@@ -27,7 +27,7 @@ export const headFor = (id: string) => (id === firstId ? '@body:local:v3' : memb
 export const replacementKey = (id: string) => '@body:replacing:' + id;
 export const replacementProof = (id: string) => '@body:confirmed:replacing:' + id;
 export const validId = (id: string) => id === firstId || /^m[a-z0-9]+-[a-z0-9]+$/.test(id);
-const validRevision = (v: unknown) => typeof v === 'string' && /^[a-z0-9]+-[a-z0-9]+$/.test(v);
+export const validRevision = (v: unknown) => typeof v === 'string' && /^[a-z0-9]+-[a-z0-9]+$/.test(v);
 type Slot = {
   id: string;
   order: number;
