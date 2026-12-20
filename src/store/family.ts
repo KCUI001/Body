@@ -18,6 +18,7 @@ import {
   validId,
 } from './local';
 import { reconcile } from './concurrent';
+import { navigationEntry } from './reload';
 
 export type Member = { id: string; name: string; avatarId?: AvatarId };
 
@@ -110,21 +111,8 @@ function validPublication({ id, epoch, before, after }: Publication) {
 }
 
 function reloadSlot() {
-  const navigation = (
-    window as Window & {
-      navigation?: {
-        currentEntry?: { key: string };
-        activation?: { navigationType: string; from?: { key: string } };
-      };
-    }
-  ).navigation;
-  const entry = navigation?.currentEntry?.key;
-  if (!entry) return;
-  const activation = navigation.activation;
-  return {
-    key: '@body:publication:' + entry,
-    reload: activation?.navigationType === 'reload' && activation.from?.key === entry,
-  };
+  const slot = navigationEntry();
+  if (slot) return { key: '@body:publication:' + slot.entry, reload: slot.reload };
 }
 
 function takePublication(): Publication | undefined {
@@ -161,6 +149,7 @@ function browserWriter() {
   let outstanding = new Set<IDBValidKey>();
   let pending: Publication | undefined;
   let interrupted: (() => void) | undefined;
+  let retirementRevoked = false;
 
   function close() {
     pending = undefined;
@@ -234,7 +223,10 @@ function browserWriter() {
         db.onversionchange = db.onclose = () => {
           released = true;
           db.close();
-          if (connection === db) close();
+          if (connection === db) {
+            retirementRevoked = !!interrupted;
+            close();
+          }
         };
         function accept(value: string, owns: boolean) {
           if (released || blocked) return conflict();
@@ -242,6 +234,7 @@ function browserWriter() {
           token = value;
           outstanding = new Set(proofs.result);
           owner = owns;
+          retirementRevoked = false;
           connection = db;
           resolve(db);
         }
@@ -288,7 +281,8 @@ function browserWriter() {
 
   return {
     open: async () => connection ?? connect(),
-    retiring: () => !!interrupted,
+    retirementRevoked: () => retirementRevoked,
+    matches: (revision: string) => !!connection && (!token.includes(':') || token.split(':')[1] === revision),
     epoch: () => seen?.split(':')[0],
     observe(revision: string) {
       if (token === seen?.split(':')[0] + ':' + revision) seen = token;
@@ -297,6 +291,73 @@ function browserWriter() {
     async edit() {
       await acquire(false);
       return token.split(':')[1];
+    },
+    // A storage event can reach another renderer before the initiating
+    // transaction commits. Do not lift its pause on that event alone.
+    verifyResume(revision: string) {
+      return new Promise<void>((resolve, reject) => {
+        const db = connection;
+        if (!db) throw Error('Cannot confirm resume');
+        const tx = db.transaction('mutex');
+        const read = tx.objectStore('mutex').get(0);
+        tx.onabort = () => reject(Error('Cannot confirm resume'));
+        tx.oncomplete = () => {
+          if (db !== connection || read.result !== seen?.split(':')[0] + ':' + revision)
+            return reject(Error('Resume superseded'));
+          token = seen = read.result;
+          resolve();
+        };
+      });
+    },
+    // Unlike ordinary edits, a privacy transition must never rely on a
+    // reload receipt to advance the coordinator across consent periods.
+    // Wait for an active transaction, then publish in its verified turn.
+    privacy(head: string, previous: string, next: string, checkIndex: () => void) {
+      return new Promise<void>((resolve, reject) => {
+        const db = connection;
+        const before = token;
+        const [epoch, revision] = before.split(':');
+        if (!db || !owner || !sameEpoch() || (revision && revision !== JSON.parse(previous).revision))
+          throw Error('Stale privacy transition');
+        const after = epoch + ':' + JSON.parse(next).revision;
+        const held = () => owner && connection === db && token === before;
+        const tx = db.transaction('mutex', 'readwrite');
+        const store = tx.objectStore('mutex');
+        const taken = store.get(1);
+        const read = store.get(0);
+        let attempted = false;
+        read.onsuccess = () => {
+          if (!held() || taken.result !== true || (read.result ?? '') !== before) return tx.abort();
+          store.put(after, 0);
+          const verify = store.get(0);
+          verify.onsuccess = () => {
+            if (!held() || verify.result !== after) return tx.abort();
+            try {
+              checkIndex();
+              attempted = true;
+              localStorage.setItem(head, next);
+              if (localStorage.getItem(head) !== next) return tx.abort();
+              tx.commit?.();
+            } catch {
+              tx.abort();
+            }
+          };
+        };
+        tx.onabort = () => {
+          try {
+            if (attempted && held() && localStorage.getItem(head) === next)
+              localStorage.setItem(head, previous);
+          } finally {
+            reject(Error('Cannot confirm privacy transition'));
+          }
+        };
+        tx.oncomplete = () => {
+          if (!held() || !attempted) return reject(Error('Writer released'));
+          token = seen = after;
+          pending = undefined;
+          resolve();
+        };
+      });
     },
     // Acquire normally, then hold the same connection across the regular
     // full member read. A receipt can only advance the exact predecessor.
@@ -542,22 +603,24 @@ export function createFamilyStore(storage: Storage) {
 
   function slot(id: string, order: number) {
     if (!Number.isSafeInteger(order)) throw Error('Invalid order');
+    function checkPublished(raw: string) {
+      if (
+        rows[0]?.raw !== raw ||
+        headerKeys(Object.keys(localStorage)).length !== rows.length ||
+        rows.some((row) => localStorage.getItem(headFor(row.id)) !== row.raw)
+      )
+        throw Error('Publication superseded');
+    }
     return createLocalStore(storage, {
       id,
       order,
       check: (phase) => check(rows, phase === 'publish' ? id : undefined),
       authorizeRemoval: (raw) => authorizeRemoval(id, raw),
       writer: writer ?? undefined,
-      checkPublished(raw) {
-        // No async reads during pagehide. Require the entire family index
-        // that passed checkReferences, including the exact published head.
-        if (
-          rows[0]?.raw !== raw ||
-          headerKeys(Object.keys(localStorage)).length !== rows.length ||
-          rows.some((row) => localStorage.getItem(headFor(row.id)) !== row.raw)
-        )
-          throw Error('Publication superseded');
-      },
+      checkPublished,
+      privacy: writer
+        ? (before, after) => writer.privacy(headFor(id), before, after, () => checkPublished(before))
+        : undefined,
       checkReferences(keys) {
         const other = rows.filter((row) => row.id !== id);
         const live = new Set(other.flatMap((row) => Object.values(JSON.parse(row.raw).parts).flat()));
@@ -570,7 +633,7 @@ export function createFamilyStore(storage: Storage) {
           generations.set(storage, generation);
         }
       },
-      published(raw) {
+      published(raw, coordinated) {
         const { data, revision, paused, privacyRevision } = JSON.parse(raw);
         const previous = writer && data && paused === false && rows[0]?.id === id && JSON.parse(rows[0].raw);
         ownRevision = revision;
@@ -584,7 +647,7 @@ export function createFamilyStore(storage: Storage) {
           previous?.data && previous.paused === false && previous.privacyRevision === privacyRevision
             ? previous.revision
             : undefined;
-        writer?.record(revision, id, prior);
+        if (!coordinated) writer?.record(revision, id, prior);
       },
     });
   }
@@ -671,7 +734,13 @@ export function createFamilyStore(storage: Storage) {
     const members = saved?.data && !rows.length ? [memberOf(id, saved.data.profile)] : membersOf(rows);
     current = store;
     pending = adding ? id : null;
-    return { saved, members, adding, previous, activeId: saved?.data ? id : null };
+    const unverifiedResume =
+      writer &&
+      saved?.version === 3 &&
+      !saved.paused &&
+      saved.privacyRevision === saved.revision &&
+      !writer.matches(saved.revision);
+    return { saved, members, adding, previous, activeId: saved?.data ? id : null, unverifiedResume };
   }
 
   async function begin() {
@@ -709,15 +778,16 @@ export function createFamilyStore(storage: Storage) {
   async function refreshCurrent(revision?: string) {
     await writer?.open().catch(() => {});
     const saved = await refresh(await index(storage), revision);
+    if (!revision && !saved.paused) await writer?.verifyResume(saved.revision);
     await check();
     return saved;
   }
 
-  async function save(snapshot: Snapshot, base: Snapshot | null) {
+  async function save(snapshot: Snapshot, base: Snapshot | null, published?: (saved: Snapshot) => void) {
     if (pending && rows[0]?.id !== pending) {
       return exclusive(async () => {
         await reserveChange();
-        return write(snapshot, true);
+        return write(snapshot, true, published);
       });
     }
     async function publish(revision?: string) {
@@ -751,12 +821,18 @@ export function createFamilyStore(storage: Storage) {
       if (latest && !base?.data && latest.revision === ownRevision && !!latest.data === !!snapshot.data)
         base = latest;
       if (latest?.paused && (!base?.paused || snapshot.paused)) throw new PrivacyChanged(latest);
+      // Explicit retry of a published replacement, with no following edits.
+      // Verify the batch without publishing the same input a second time.
+      if (writer && latest && snapshot === base) {
+        await current.recoverReplacement(active.raw);
+        return latest;
+      }
       if (
         latest &&
         (base?.data !== latest.data || base?.draft !== latest.draft || base?.paused !== latest.paused)
       )
-        return write(reconcile(base, snapshot, latest));
-      return write(snapshot);
+        return write(reconcile(base, snapshot, latest), false, published);
+      return write(snapshot, false, published);
     }
     if (writer) return publish(await writer.edit());
     const edit = localEdits.then(() => publish());
@@ -767,11 +843,11 @@ export function createFamilyStore(storage: Storage) {
     return edit;
   }
 
-  async function write(snapshot: Snapshot, reserved = false) {
+  async function write(snapshot: Snapshot, reserved = false, published?: (saved: Snapshot) => void) {
     // Native setItem can yield after the last head check. Serialize that
     // publication with deletes/switches, leaving shard staging interruptible.
     // The first pending-member write already holds the transition lock.
-    await current.save(snapshot, writer || reserved ? undefined : exclusive);
+    await current.save(snapshot, writer || reserved ? undefined : exclusive, published);
     if (snapshot.data) {
       pending = null;
       if (rows[0].id === firstId && (await storage.getItem(legacyKey)) !== null)
@@ -837,9 +913,7 @@ export function createFamilyStore(storage: Storage) {
     return { id: rows[0].id, revision: snapshot.revision, privacyRevision: snapshot.privacyRevision, epoch };
   }
 
-  // The header is already published, possibly after a concurrent merge.
-  // Never replay a failed edit while its cleanup is waiting for confirmation.
-  const handoverTarget = () => (writer?.retiring() ? undefined : target());
+  const handoverTarget = () => (writer?.retirementRevoked() ? undefined : target());
   return {
     open,
     begin,

@@ -346,15 +346,22 @@ for (const locks of [true, false]) {
     await press(page, '返回');
     const toggle = page.getByLabel('使用本机健康档案');
     await toggle.click();
+    // The switch closes immediately. Read the result only after the
+    // coordinator has either aborted or committed the privacy transaction.
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByText(/本机暂停设置未确认/)).toBeVisible();
+    await expect(toggle).toBeDisabled();
     expect(await page.evaluate(() => window.failedHeads)).toEqual([
       [false, 'B'],
       [true, null],
     ]);
     expect(await read()).toEqual(original);
     await press(page, '重试保存');
+    await expect(toggle).toBeEnabled();
     expect(await read()).toMatchObject({ paused: true, draft: null });
     await expect(button(page, '重试保存')).toBeVisible();
     await toggle.click();
+    await expect(toggle).toBeChecked();
     expect(await read()).toMatchObject({ paused: false, draft: null });
     await press(page, '重试保存');
     await expect(button(page, '重试保存')).toHaveCount(0);

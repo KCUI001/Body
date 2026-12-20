@@ -10,6 +10,11 @@ export type Storage = Pick<
 export type Snapshot = { data: Data | null; draft: Draft | null; paused: boolean };
 export type RemovalScope = 'draft' | 'member';
 export class RemovalUnconfirmed extends Error {}
+export class RetirementPending extends Error {
+  constructor(readonly reason: unknown) {
+    super('Published, pending shard retirement');
+  }
+}
 type SettleRemoval = (detached: boolean) => Promise<void>;
 type Parts = Record<string, string[]>;
 type Manifest = Snapshot & { version: 3; revision: string; privacyRevision?: string; parts: Parts };
@@ -42,7 +47,8 @@ type Slot = {
   checkPublished: (raw: string) => void;
   checkReferences: (keys: string[]) => void;
   uncertain: () => void;
-  published: (json: string) => void;
+  privacy?: (previous: string, next: string) => Promise<void>;
+  published: (json: string, coordinated: boolean) => void;
 };
 // Even three UTF-8 bytes per code unit stay well below an Android CursorWindow row.
 const maxChars = 128 * 1024;
@@ -449,7 +455,11 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     return manifest;
   }
 
-  async function save(snapshot: Snapshot, lockCommit?: (commit: () => Promise<void>) => Promise<void>) {
+  async function save(
+    snapshot: Snapshot,
+    lockCommit?: (commit: () => Promise<void>) => Promise<void>,
+    onPublished?: (saved: Snapshot) => void,
+  ) {
     validate(snapshot);
     if (unconfirmed) await unconfirmed();
     const stored = await storage.getItem(head);
@@ -492,12 +502,13 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
     const member = slot && { id, order: slot.order };
     const json = JSON.stringify({ ...next, data: metadata(next.data), member });
     if (json.length > maxChars) throw Error('Body metadata too large');
-    function publish() {
+    function publish(coordinated = false) {
       current = next;
       unconfirmed = finishRemoval = undefined;
       if (migrating) pendingRemoval = [oldKey];
       migrating = false;
-      slot?.published(json);
+      slot?.published(json, coordinated);
+      onPublished?.(next);
     }
     async function discardStaged() {
       pendingRemoval = writes.map(([key]) => key);
@@ -540,6 +551,14 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
           }
         }
         await replacement.recover(stored);
+        if (slot?.privacy && current && current.paused !== snapshot.paused) {
+          // Privacy changes publish only the verified member's existing
+          // data. No queued draft or shard replacement belongs to this edit.
+          if (!stored || writes.length || receipt) throw Error('Unexpected privacy edit');
+          await slot.privacy(stored, json);
+          publish(true);
+          return;
+        }
         // AsyncStorage on web settles in microtasks. Keep publication and
         // successful cleanup in the same event turn as authorization.
         const staged =
@@ -578,6 +597,7 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
       else await commit();
     } catch (error) {
       if (!attempted) await discardStaged();
+      if (slot?.writer && receipt && current === next) throw new RetirementPending(error);
       throw error;
     }
     await cleanup();

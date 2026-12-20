@@ -220,6 +220,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
   const blocked = useBody((s) => s.blocked);
   const hidden = useBody((s) => s.hidden);
   const paused = useBody((s) => s.paused);
+  const privacyStatus = useBody((s) => s.privacyStatus);
   const patch = useBody((s) => s.patch);
   const [details, expand] = useState(false);
   const [error, fail] = useState(false);
@@ -341,15 +342,25 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>使用本机健康档案</Text>
               <Switch
                 accessibilityLabel="使用本机健康档案"
+                disabled={!!privacyStatus && privacyStatus !== 'resume-incomplete'}
                 trackColor={{ true: C.blue }}
                 value={!paused}
                 onValueChange={(v) => patch({ paused: !v })}
               />
             </View>
             <Hint>
-              {paused
-                ? '计划、记录和教练已暂停。原数据保留，仍可导出或删除。'
-                : '关闭后暂停计划、记录和教练，保留本机数据。'}
+              {privacyStatus
+                ? {
+                    'pause-failed': '本页已暂停。本机暂停设置未确认，请重试保存。',
+                    'resume-failed': '重新启用未确认，档案仍已暂停。请重试保存。',
+                    pausing: '本页的计划、记录和教练已暂停。暂停设置尚未保存到本机。',
+                    resuming: '正在确认重新启用，确认前仍保持暂停。',
+                    'resume-incomplete': '上次启用未确认，档案仍已暂停。如需使用，请重新打开开关。',
+                    unverified: '无法核实上次启用，本页仍保持暂停。请重试核验。',
+                  }[privacyStatus]
+                : paused
+                  ? '计划、记录和教练已暂停。原数据保留，仍可导出或删除。'
+                  : '关闭后暂停计划、记录和教练，保留本机数据。'}
             </Hint>
           </View>
         )}

@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { firstId, headFor, RemovalUnconfirmed, Snapshot, Storage } from './local';
+import { firstId, headFor, RemovalUnconfirmed, RetirementPending, Snapshot, Storage } from './local';
 import { createFamilyStore, exclusive, Member, memberOf, PrivacyChanged } from './family';
 import { stopActive } from './concurrent';
 import { remember, takePending } from './reload';
@@ -41,6 +41,14 @@ type State = Data & {
   blocked: boolean;
   legacy: boolean;
   paused: boolean;
+  privacyStatus:
+    | 'pausing'
+    | 'resuming'
+    | 'pause-failed'
+    | 'resume-failed'
+    | 'resume-incomplete'
+    | 'unverified'
+    | null;
   hydrate: () => Promise<void>;
   patch: (delta: Partial<Data & { draft: Draft | null; paused: boolean }>) => void;
   editDraftText: (field: TextField, raw: string) => void;
@@ -141,8 +149,11 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
   const family = createFamilyStore(storage);
   let queue = Promise.resolve();
   let baseline: Snapshot | null = null;
-  let inFlight: Snapshot | null = null;
   type Write = { snapshot: Snapshot; ticket: number; session: number };
+  const web = typeof document !== 'undefined';
+  let inFlight: Write | null = null;
+  let published: (Write & { actual: Snapshot }) | null = null;
+  let retirement: Snapshot | null = null;
   let pendingText: Write | null = null;
   let failures = 0;
   let halted = false;
@@ -228,9 +239,15 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         }
       });
       window.addEventListener('pagehide', (event) => {
-        if (event.persisted || !inFlight || !baseline || get().unsaved) return;
+        if (event.persisted || !inFlight || !baseline || inFlight.session !== get().sessionKey) return;
+        if (inFlight.snapshot === retirement) return;
+        if (get().unsaved && !get().privacyStatus && (!retirement || halted)) return;
+        if (published && inFlight.ticket <= published.ticket) return;
         const target = family.handoverTarget();
-        if (target && target.id === get().activeId) remember(target, baseline, inFlight);
+        // The next queued input was edited on top of the local input, not
+        // the merged snapshot. Hand over only that delta to the new head.
+        if (target && target.id === get().activeId)
+          remember(target, published?.snapshot ?? baseline, inFlight.snapshot);
       });
     }
 
@@ -242,6 +259,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         draft,
         storedDraft: false,
         paused,
+        privacyStatus: null,
         members: members.map((m) => (m.id === activeId ? memberOf(m.id, data.profile) : m)),
         blocked: !!data.risk || profileRisk(data.profile),
         unsaved: false,
@@ -263,6 +281,8 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
 
     function invalidateWrites() {
       pendingText = inFlight = null;
+      published = null;
+      retirement = null;
       halted = false;
       sequence++;
     }
@@ -291,7 +311,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       // Ordinary immediate writes (including a step change) already capture
       // all edits. A stop publishes protection first, then the latest text.
       if (mode === 'stop' && pendingText) {
-        enqueue({ ...write, snapshot: withPriorDraft(snapshot, inFlight) }, mode);
+        enqueue({ ...write, snapshot: withPriorDraft(snapshot, inFlight?.snapshot ?? null) }, mode);
         pendingText = { ...write, ticket: ++sequence };
       } else {
         pendingText = null;
@@ -315,7 +335,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
     function enqueue({ session, ticket, snapshot }: Write, mode: Mode = 'normal') {
       const generation = failures;
       const blocked = halted;
-      const queued = snapshot;
+      const queued = { session, ticket, snapshot };
       inFlight = queued;
       queue = queue
         .then(() => {
@@ -333,7 +353,17 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
               snapshot = { ...baseline, paused: snapshot.paused };
             } else return null;
           }
-          return family.save(snapshot, baseline);
+          if (web && mode === 'privacy' && baseline?.data)
+            snapshot = { ...baseline, paused: snapshot.paused };
+          return family.save(
+            snapshot,
+            baseline,
+            web
+              ? (actual) => {
+                  if (get().sessionKey === session) published = { ...queued, actual };
+                }
+              : undefined,
+          );
         })
         .then((saved) => {
           if (get().sessionKey !== session) return;
@@ -345,6 +375,9 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           // until the last one has been rebased, then reflect the saved data.
           const last = ticket === sequence && generation === failures && !blocked;
           baseline = last ? saved : snapshot;
+          retirement = null;
+          if (web && mode === 'privacy') set({ paused: saved.paused, privacyStatus: null });
+          published = null;
           if (!last) {
             if (queued === inFlight) {
               inFlight = null;
@@ -369,15 +402,41 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
             resetPrivacy(error.saved, session + 1);
             return;
           }
+          if (error instanceof RetirementPending && published?.ticket === ticket) {
+            // A later operation must drain the verified retirement itself.
+            // Rebase it from this input against the already published head.
+            if ((inFlight && inFlight.ticket > ticket) || pendingText) {
+              baseline = published.snapshot;
+              if (queued === inFlight) {
+                inFlight = null;
+                flush();
+              }
+              return;
+            }
+            if (ticket === sequence && generation === failures && !blocked) {
+              // Only retirement failed. Keep retry visible, but let the
+              // next edit drain that batch even if it arrives after this
+              // callback. A genuine failed draft must still halt edits.
+              baseline = retirement = published.actual;
+              published = inFlight = null;
+              reflect(baseline);
+              set({ unsaved: true });
+              return;
+            }
+          }
           failures++;
           halted = true;
           pendingText = null;
           if (queued === inFlight) inFlight = null;
-          set({ unsaved: true });
+          set({
+            unsaved: true,
+            ...(web &&
+              mode === 'privacy' && { privacyStatus: snapshot.paused ? 'pause-failed' : 'resume-failed' }),
+          });
         });
     }
 
-    type Context = Awaited<ReturnType<typeof family.open>>;
+    type Context = Omit<Awaited<ReturnType<typeof family.open>>, 'unverifiedResume'>;
     function restore(
       { saved, members, activeId, adding, previous }: Context,
       sessionKey: number,
@@ -396,6 +455,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         storedDraft: !data && !!saved?.draft,
         removalUnconfirmed: false,
         paused: !!saved?.paused,
+        privacyStatus: null,
         ready,
         failed: false,
         unsaved: false,
@@ -456,11 +516,16 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       function patch(delta: Parameters<State['patch']>[0], mode: Mode = 'normal') {
         if (!live()) return;
         const state = get();
-        if (state.paused && (delta.paused !== false || Object.keys(delta).length !== 1)) return;
+        if (
+          (state.privacyStatus && state.privacyStatus !== 'resume-incomplete') ||
+          (state.paused && (delta.paused !== false || Object.keys(delta).length !== 1))
+        )
+          return;
+        const privacy = web && delta.paused !== undefined && delta.paused !== state.paused;
         if (state.adding && state.draft && !baseline) return;
         if (delta.paused && pendingText) {
           pendingText = null;
-          delta = { ...delta, draft: inFlight ? inFlight.draft : (baseline?.draft ?? null) };
+          delta = { ...delta, draft: inFlight ? inFlight.snapshot.draft : (baseline?.draft ?? null) };
         }
         if (delta.profile && state.draft && !state.demo) {
           delta = { ...delta, draft: syncProfile(delta.draft ?? state.draft, state.profile, delta.profile) };
@@ -484,6 +549,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
           });
         set({
           ...delta,
+          ...(privacy && { paused: true, privacyStatus: next.paused ? 'pausing' : 'resuming' }),
           members,
           blocked: !!next.risk || profileRisk(next.profile),
           ...(starting && { ready: false }),
@@ -517,16 +583,40 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         retry() {
           if (!live()) return queue;
           const state = get();
+          if (state.privacyStatus === 'unverified') {
+            // Never write a new version to reconcile an unacknowledged
+            // resume. Only a full read with a matching coordinator can lift it.
+            set({ switching: true });
+            queue = queue
+              .then(() => family.refreshCurrent())
+              .then((saved) => {
+                if (current()) resetPrivacy(saved, session + 1);
+              })
+              .catch(() => {
+                if (current()) set({ switching: false });
+              });
+            return queue;
+          }
+          if (
+            retirement &&
+            retirement === baseline &&
+            !inFlight &&
+            !state.paused &&
+            !hasLocalEdits(personalData(state), state.draft)
+          ) {
+            halted = false;
+            enqueue({ session, ticket: ++sequence, snapshot: retirement });
+            return queue;
+          }
           if (halted && state.unsaved) {
             if (state.paused || baseline?.paused) {
               // Until resume is confirmed, retry only the privacy transition.
               // Keep the queue halted for edits outside the published snapshot.
-              if (!baseline?.data || inFlight || state.paused === baseline.paused) return queue;
+              const paused = state.privacyStatus === 'resume-failed' ? false : state.paused;
+              if (!baseline?.data || inFlight || paused === baseline.paused) return queue;
               halted = hasLocalEdits(personalData(state), state.draft);
-              enqueue(
-                { session, ticket: ++sequence, snapshot: { ...baseline, paused: state.paused } },
-                'privacy',
-              );
+              if (web) set({ privacyStatus: paused ? 'pausing' : 'resuming' });
+              enqueue({ session, ticket: ++sequence, snapshot: { ...baseline, paused } }, 'privacy');
             } else {
               halted = false;
               persist();
@@ -641,6 +731,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       legacy: false,
       demo: true,
       paused: false,
+      privacyStatus: null,
       members: [],
       activeId: null,
       adding: false,
@@ -652,11 +743,18 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
         try {
           const context = await exclusive(family.open);
           const migrating = context.saved?.version === 2;
-          const pending = typeof document !== 'undefined' && takePending(family.target(), context.saved);
-          restore(context, get().sessionKey, !migrating && !pending);
+          const edit =
+            web && takePending(context.unverifiedResume ? undefined : family.target(), context.saved);
+          const pending = edit !== 'resume-incomplete' && edit;
+          restore(context, get().sessionKey, !migrating && !pending && !context.unverifiedResume);
+          if (context.unverifiedResume) {
+            set({ ready: true, paused: true, unsaved: true, privacyStatus: 'unverified' });
+            return;
+          }
+          if (edit === 'resume-incomplete') set({ privacyStatus: edit });
           if (pending) reflect(pending);
           if (migrating || pending) {
-            persist();
+            persist(pending && pending.paused !== context.saved?.paused ? 'privacy' : 'normal');
             await queue;
             set({ ready: true });
           }

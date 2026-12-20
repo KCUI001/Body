@@ -367,6 +367,7 @@ for (const mode of ['正常保存', '原页重试', '甲关页', '乙关页']) {
       await press(page, '重试保存');
       await expect(button(page, '重试保存')).toHaveCount(0);
       expect((await raw(page))[old]).toBeUndefined();
+      expect((await raw(page))[key]).toBe(updated[key]);
     }
     await page.close();
     const fresh = await context.newPage();
@@ -665,3 +666,514 @@ for (const fault of ['单次拒绝', '连续拒绝后重开', '连续拒绝后�
     expect(await raw(page)).toEqual(extra);
   });
 }
+
+// Keep a real reader ahead of the writer until pagehide or an explicit
+// release. The deadline only frees the reader if the test is interrupted.
+async function queuePrivacy(page, old, afterMerge = false) {
+  await page.evaluate(
+    ({ old, afterMerge }) =>
+      new Promise((resolve, reject) => {
+        function start(db) {
+          const store = db.transaction('mutex').objectStore('mutex');
+          const events = (window.order = []);
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (v, key) {
+            const result = put.apply(this, arguments);
+            events.push(['queued', key]);
+            this.transaction.addEventListener('complete', () => events.push(['complete', key]));
+            return result;
+          };
+          const remove = Storage.prototype.removeItem;
+          Storage.prototype.removeItem = function (key) {
+            if (old && key === old) {
+              Storage.prototype.removeItem = remove;
+              events.push(['refused', key]);
+              throw Error('single refusal');
+            }
+            return remove.call(this, key);
+          };
+          let running = true;
+          const stop = (window.releaseReader = () => {
+            running = false;
+            if (!afterMerge) db.close();
+          });
+          addEventListener('pagehide', stop, { once: true });
+          setTimeout(stop, 4000);
+          const read = () => {
+            store.get(0).onsuccess = () => {
+              resolve();
+              if (running) read();
+            };
+          };
+          read();
+        }
+        if (!afterMerge) {
+          const request = indexedDB.open('body-publication-lock');
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => start(request.result);
+          return;
+        }
+        // Allow the stale tab to acquire its turn and merge first. Put the
+        // reader immediately ahead of its first replacement transaction.
+        const get = IDBObjectStore.prototype.get,
+          put = Storage.prototype.setItem;
+        let writer;
+        IDBObjectStore.prototype.get = function (k) {
+          if (k === 0 && this.name === 'mutex') writer = this.transaction.db;
+          return get.apply(this, arguments);
+        };
+        Storage.prototype.setItem = function (k, v) {
+          if (k === '@body:replacing:default') {
+            IDBObjectStore.prototype.get = get;
+            Storage.prototype.setItem = put;
+            start(writer);
+          }
+          return put.call(this, k, v);
+        };
+        resolve();
+      }),
+    { old, afterMerge },
+  );
+}
+
+async function privacyState(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('body-publication-lock');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction('mutex');
+          const store = tx.objectStore('mutex'),
+            keys = store.getAllKeys(),
+            token = store.get(0);
+          open.result.close();
+          tx.onabort = () => reject(tx.error);
+          tx.oncomplete = () =>
+            resolve({
+              keys: keys.result,
+              token: token.result,
+              raw: { ...localStorage },
+              session: { ...sessionStorage },
+            });
+        };
+      }),
+  );
+}
+
+const usage = (page) => page.getByLabel('使用本机健康档案');
+const drink = (page) => page.getByRole('checkbox', { name: '饮水', exact: true });
+test('A1 暂停恢复 • 同页确认 A 时保留外窗拉伸，B 只合入饮水', async ({ page, context }, info) => {
+  await setup(page);
+  await press(page, '生成我的计划');
+  await active(page, '虚构甲');
+  const peer = await context.newPage();
+  await peer.goto('/');
+  await active(peer, '虚构甲');
+  const stretch = (p) => p.getByRole('checkbox', { name: '拉伸', exact: true });
+  await stretch(peer).click();
+  await peer.waitForFunction(() => Object.values(localStorage).some((v) => v.includes('"拉伸":true')));
+  const prior = await privacyState(peer);
+  const first = JSON.parse(prior.raw[head]);
+  const [old, other] = Object.values(first.parts).flat();
+  const [day] = Object.keys(JSON.parse(prior.raw[old]));
+  await page.bringToFront();
+  await expect(stretch(page)).not.toBeChecked();
+  await page.getByRole('tab', { name: '身体', exact: true }).click();
+  await page.getByText('记数据', { exact: true }).first().click();
+  await page.getByLabel('体重，单位 kg').fill('68.5');
+  await queuePrivacy(page, old, true);
+  await press(page, '保存记录');
+  await page.waitForFunction(() => window.order?.some(([name]) => name === 'refused'));
+  const published = await raw(page);
+  const [weight] = Object.values(JSON.parse(published[head]).parts)
+    .flat()
+    .filter((k) => k !== other);
+  expect(published[other]).toBe(prior.raw[other]);
+  expect(JSON.parse(published[weight])).toEqual({ [day]: { weight: 68.5 } });
+  await page.getByRole('tab', { name: '今日', exact: true }).click();
+  await drink(page).click();
+  const events = await page.evaluate(() => {
+    window.releaseReader();
+    return window.order;
+  });
+  expect(events).toEqual([
+    ['queued', '@body:confirmed:replacing:default'],
+    ['queued', 0],
+    ['refused', old],
+  ]);
+  await expect(stretch(page)).toBeChecked();
+  await expect(drink(page)).toBeChecked();
+  await page.reload();
+  await expect(stretch(page)).toBeChecked();
+  await expect(drink(page)).toBeChecked();
+  const result = await privacyState(page);
+  const final = JSON.parse(result.raw[head]);
+  const [merged] = final.parts['habits:' + day.slice(0, 7)];
+  expect(JSON.parse(result.raw[merged])).toEqual({ [day]: { 拉伸: true, 饮水: true } });
+  expect(result).toEqual({
+    raw: { ...extra, [head]: result.raw[head], [weight]: published[weight], [merged]: result.raw[merged] },
+    keys: [0, 1],
+    token: prior.token.split(':')[0] + ':' + final.revision,
+    session: {},
+  });
+  await require('node:fs/promises').writeFile(
+    info.outputPath('merge.json'),
+    JSON.stringify({ prior, published, events, result }),
+  );
+});
+for (const [action, second, locks] of [
+  ['暂停', false, true],
+  ['暂停', true, false],
+  ['饮水', true, true],
+  ['饮水', false, false],
+  ['同页饮水', false, true],
+  ['同页暂停', true, false],
+  ['确认后暂停', false, true],
+  ['确认后饮水', true, false],
+  ['仅暂停', false, false],
+  ['仅暂停', true, true],
+]) {
+  test(`A1 暂停恢复 • ${action} · ${second ? '乙' : '甲'} · Web Locks ${locks}`, async ({
+    page,
+    context,
+  }, info) => {
+    if (!locks)
+      await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    if (second) await family(page, false);
+    else {
+      await setup(page);
+      await press(page, '生成我的计划');
+      await active(page, '虚构甲');
+    }
+    const name = second ? '虚构乙' : '虚构甲';
+    const initial = await privacyState(page);
+    const key = second ? Object.keys(initial.raw).find((k) => /^@body:member:[^:]+$/.test(k)) : head;
+    const before = JSON.parse(initial.raw[key]);
+    const [old] = Object.values(before.parts).flat();
+    const [day] = Object.keys(JSON.parse(initial.raw[old]));
+    const { id } = before.member;
+    const late = action.startsWith('确认后'),
+      only = action === '仅暂停',
+      pause = action.endsWith('暂停'),
+      stay = late || action.startsWith('同页');
+    await page.addInitScript(() => {
+      window.arrival = { raw: { ...localStorage }, session: { ...sessionStorage } };
+    });
+    if (!only) {
+      await page.getByRole('tab', { name: '身体', exact: true }).click();
+      await page.getByText('记数据', { exact: true }).first().click();
+      await page.getByLabel('体重，单位 kg').fill('68.5');
+      if (second) await press(page, '保存记录');
+      await queuePrivacy(page, old);
+      await press(page, second ? '确认数值并保存' : '保存记录');
+    }
+    if (pause) await mine(page);
+    else await page.getByRole('tab', { name: '今日', exact: true }).click();
+    if (only) await queuePrivacy(page, null);
+    const previous = await raw(page);
+    const first = JSON.parse(previous[key]);
+    const [weight] = Object.values(first.parts).flat();
+    if (!only) {
+      expect(previous[old]).toBe(initial.raw[old]);
+      expect(JSON.parse(previous['@body:replacing:' + id])).toEqual([
+        id,
+        before.revision,
+        first.revision,
+        old.slice(key.length + 6),
+      ]);
+      expect(JSON.parse(previous[weight])).toEqual({ [day]: { weight: 68.5 } });
+    }
+    const expectedOrder = only
+      ? []
+      : [
+          ['queued', '@body:confirmed:replacing:' + id],
+          ['queued', 0],
+          ['refused', old],
+        ];
+    if (!stay)
+      await page.evaluate(() =>
+        addEventListener(
+          'pagehide',
+          () => {
+            sessionStorage.setItem('test-order', JSON.stringify(window.order));
+          },
+          { once: true },
+        ),
+      );
+    if (late) {
+      expect(await page.evaluate(() => window.order)).toEqual(expectedOrder);
+      await page.evaluate(() => window.releaseReader());
+      await expect(button(page, '重试保存')).toBeVisible();
+      expect(await authorization(page, 'replacing:' + id)).toBe(previous['@body:replacing:' + id]);
+    }
+    await (pause ? usage(page) : drink(page)).click();
+    if (stay && !late) {
+      expect(await page.evaluate(() => window.order)).toEqual(expectedOrder);
+      if (pause) await expect(page.getByText(/暂停设置尚未保存/)).toBeVisible();
+      await page.evaluate(() => window.releaseReader());
+    }
+    if (stay) {
+      await expect.poll(async () => JSON.parse((await raw(page))[key]).revision).not.toBe(first.revision);
+      await expect(button(page, '重试保存')).toHaveCount(0);
+    }
+    await page.reload();
+    await active(page, name);
+    const arrival = await page.evaluate(() => {
+      const events = JSON.parse(sessionStorage.getItem('test-order'));
+      sessionStorage.removeItem('test-order');
+      return { ...window.arrival, events };
+    });
+    if (!stay) {
+      expect(arrival.events).toEqual(expectedOrder);
+      expect(arrival.raw[key]).toEqual(previous[key]);
+      const transfer = JSON.parse(arrival.session['@body:handover']);
+      expect(transfer).toEqual({
+        id,
+        epoch: initial.token.split(':')[0],
+        revision: first.revision,
+        entry: expect.any(String),
+        changes: pause ? {} : { habits: { [day]: { 饮水: true } } },
+        ...(pause && { paused: true }),
+      });
+    }
+    const after = await privacyState(page);
+    const later = JSON.parse(after.raw[key]);
+    const kept = { ...initial.raw, [key]: after.raw[key], [weight]: previous[weight] };
+    if (!only) delete kept[old];
+    if (!pause) {
+      const [water] = later.parts['habits:' + day.slice(0, 7)];
+      kept[water] = JSON.stringify({ [day]: { 饮水: true } });
+      await expect(drink(page)).toBeChecked();
+    } else {
+      await expect(drink(page)).toHaveCount(0);
+      await expect(page.getByText('已暂停使用健康档案')).toBeVisible();
+    }
+    expect(later.paused).toBe(pause);
+    expect(later.privacyRevision).toBe(pause ? later.revision : first.privacyRevision);
+    expect(later.member).toEqual(before.member);
+    expect(after).toEqual({
+      raw: kept,
+      keys: [0, 1],
+      token: initial.token.split(':')[0] + ':' + later.revision,
+      session: {},
+    });
+    await page.close();
+    const fresh = await context.newPage();
+    await fresh.goto('/');
+    await active(fresh, name);
+    expect(await privacyState(fresh)).toEqual(after);
+    if (pause) {
+      await mine(fresh);
+      await usage(fresh).click();
+      await expect(usage(fresh)).toBeChecked();
+      await fresh.reload();
+      await active(fresh, name);
+      await drink(fresh).click();
+      await fresh.reload();
+      await expect(drink(fresh)).toBeChecked();
+      const result = await privacyState(fresh);
+      const saved = JSON.parse(result.raw[key]);
+      expect(saved.privacyRevision).not.toBe(later.privacyRevision);
+      expect(result.token).toBe(initial.token.split(':')[0] + ':' + saved.revision);
+      expect(result.raw[weight]).toBe(previous[weight]);
+    }
+    await require('node:fs/promises').writeFile(
+      info.outputPath('verified.json'),
+      JSON.stringify({ initial, previous, arrival, after }),
+    );
+  });
+}
+
+// Drive navigation from the transaction itself, independently of button
+// text and React rendering. A successful request is not a committed write.
+async function interceptPrivacy(page, abort) {
+  await page.evaluate((abort) => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      const result = put.apply(this, arguments);
+      if (k !== 0) return result;
+      IDBObjectStore.prototype.put = put;
+      const tx = this.transaction;
+      const events = (window.order = []);
+      result.addEventListener('success', () => {
+        events.push('success');
+        if (abort) tx.abort();
+      });
+      tx.addEventListener('abort', () => events.push('abort'));
+      tx.addEventListener('complete', () => {
+        events.push('complete');
+        sessionStorage.setItem('test-order', JSON.stringify(events));
+        location.reload();
+      });
+      return result;
+    };
+  }, abort);
+}
+
+for (const abort of [true, false]) {
+  test(
+    'A1 暂停恢复 • 暂停和重新启用，' + (abort ? '请求成功后中止再重试' : '提交事件内立即刷新'),
+    async ({ page }, info) => {
+      await setup(page);
+      await press(page, '生成我的计划');
+      await active(page, '虚构甲');
+      let prior = await privacyState(page);
+      const trace = [prior];
+      for (const paused of [true, false]) {
+        await mine(page);
+        await interceptPrivacy(page, abort);
+        if (abort) {
+          await usage(page).click();
+          await expect(button(page, '重试保存')).toBeVisible();
+          await expect(usage(page)).not.toBeChecked();
+          if (paused) await expect(usage(page)).toBeDisabled();
+          const events = await page.evaluate(() => window.order);
+          expect(events).toEqual(['success', 'abort']);
+          const failed = await privacyState(page);
+          expect(failed).toEqual(prior);
+          trace.push({ events, failed });
+          await press(page, '重试保存');
+          await expect(button(page, '重试保存')).toHaveCount(0);
+          await page.reload();
+        } else {
+          await Promise.all([page.waitForEvent('framenavigated'), usage(page).click()]);
+        }
+        await active(page, '虚构甲');
+        if (!abort) {
+          const events = await page.evaluate(() => {
+            const order = JSON.parse(sessionStorage.getItem('test-order'));
+            sessionStorage.removeItem('test-order');
+            return order;
+          });
+          expect(events).toEqual(['success', 'complete']);
+          trace.push({ events });
+        }
+        const now = await privacyState(page),
+          saved = JSON.parse(now.raw[head]),
+          before = JSON.parse(prior.raw[head]);
+        expect(saved).toEqual({
+          ...before,
+          paused,
+          revision: saved.revision,
+          privacyRevision: saved.revision,
+        });
+        expect(saved.revision).not.toBe(before.revision);
+        expect(now).toEqual({
+          ...prior,
+          token: prior.token.split(':')[0] + ':' + saved.revision,
+          raw: { ...prior.raw, [head]: now.raw[head] },
+        });
+        if (paused) await expect(drink(page)).toHaveCount(0);
+        trace.push(now);
+        prior = now;
+      }
+      await drink(page).click();
+      await page.reload();
+      await expect(drink(page)).toBeChecked();
+      trace.push(await privacyState(page));
+      await require('node:fs/promises').writeFile(
+        info.outputPath('transactions.json'),
+        JSON.stringify(trace),
+      );
+    },
+  );
+}
+
+test('A1 暂停恢复 • 启用仍在排队即刷新，重复、篡改和跨窗临时项不能解除暂停', async ({
+  page,
+  context,
+}, info) => {
+  await setup(page);
+  await press(page, '生成我的计划');
+  await active(page, '虚构甲');
+  await mine(page);
+  await usage(page).click();
+  await expect(usage(page)).toBeEnabled();
+  const paused = await privacyState(page);
+  expect(JSON.parse(paused.raw[head]).paused).toBe(true);
+  await page.addInitScript(() => {
+    window.arrival = { ...sessionStorage };
+  });
+  await queuePrivacy(page, null);
+  await usage(page).click();
+  await page.reload();
+  await active(page, '虚构甲');
+  await mine(page);
+  await expect(page.getByText(/上次启用未确认/)).toBeVisible();
+  const item = await page.evaluate(() => JSON.parse(window.arrival['@body:handover']));
+  expect(item).toMatchObject({ paused: false, changes: {}, revision: JSON.parse(paused.raw[head]).revision });
+  const injections = [
+    item,
+    { ...item, epoch: 'obsolete' },
+    { ...item, privacyRevision: 'older' },
+    { ...item, id: 'other' },
+    { ...item, changes: { habits: {} } },
+    { ...item, entry: 'other' },
+    { ...item, unexpected: true },
+    'broken',
+  ];
+  const other = await context.newPage();
+  await other.goto('/');
+  await active(other, '虚构甲');
+  for (const [target, edit] of [[other, item], ...injections.map((e) => [page, e])]) {
+    await target.evaluate(
+      (edit) =>
+        sessionStorage.setItem('@body:handover', typeof edit === 'string' ? edit : JSON.stringify(edit)),
+      edit,
+    );
+    await target.reload();
+    await active(target, '虚构甲');
+    await expect(drink(target)).toHaveCount(0);
+    expect(await privacyState(target)).toEqual(paused);
+  }
+  await other.close();
+  await mine(page);
+  await usage(page).click();
+  await expect(usage(page)).toBeChecked();
+  await page.reload();
+  await drink(page).click();
+  await page.reload();
+  await expect(drink(page)).toBeChecked();
+  const result = await privacyState(page);
+  await require('node:fs/promises').writeFile(
+    info.outputPath('handover.json'),
+    JSON.stringify({ paused, item, injections, result }),
+  );
+});
+
+test('A1 暂停恢复 • 仅有启用头和前序版本凭据时重试只做核验', async ({ page }) => {
+  await setup(page);
+  await press(page, '生成我的计划');
+  await active(page, '虚构甲');
+  await mine(page);
+  await usage(page).click();
+  await expect(usage(page)).toBeEnabled();
+  const prior = await privacyState(page);
+  const member = JSON.parse(prior.raw[head]);
+  expect(member.paused).toBe(true);
+  // Simulate an interrupted rollback with a readable head but no
+  // coordinator commit. A normal publication receipt is not consent.
+  const revision = 'pending-1';
+  const raw = {
+    ...prior.raw,
+    [head]: JSON.stringify({ ...member, paused: false, revision, privacyRevision: revision }),
+  };
+  await page.evaluate(
+    ({ raw, receipt }) => {
+      Object.assign(localStorage, raw);
+      sessionStorage.setItem('@body:publication:' + navigation.currentEntry.key, JSON.stringify(receipt));
+    },
+    { raw, receipt: ['default', ...prior.token.split(':'), revision] },
+  );
+  await page.reload();
+  await expect(page.getByText('已暂停使用健康档案')).toBeVisible();
+  await expect(drink(page)).toHaveCount(0);
+  await mine(page);
+  await expect(usage(page)).toBeDisabled();
+  await press(page, '重试保存');
+  await expect(page.getByText(/无法核实上次启用/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('已暂停使用健康档案')).toBeVisible();
+  expect(await privacyState(page)).toEqual({ ...prior, raw });
+});
