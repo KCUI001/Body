@@ -229,7 +229,7 @@ export function createBodyStore(storage: Storage, { coalesceInFlight = true } = 
       });
       window.addEventListener('pagehide', (event) => {
         if (event.persisted || !inFlight || !baseline || get().unsaved) return;
-        const target = family.target();
+        const target = family.handoverTarget();
         if (target && target.id === get().activeId) remember(target, baseline, inFlight);
       });
     }

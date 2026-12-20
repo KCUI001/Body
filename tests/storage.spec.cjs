@@ -209,6 +209,120 @@ test('A1 保存 • 排队打卡重载只带版本，已补齐后重复凭据不
   expect(await storedState(page)).toEqual(state);
 });
 
+// The reader can outlive the document. Distinguish an enqueued proof from
+// a committed one, including an abort after the put request succeeded.
+for (const fault of ['忙时重试', '确认前刷新', '确认回滚', '清单遭替换']) {
+  test('A1 替换 • 旧片拒清一次 · ' + fault, async ({ page }) => {
+    await openFirst(page);
+    await water(page).click();
+    const before = await storedState(page);
+    const [old] = Object.values(JSON.parse(before.raw[firstHead]).parts).flat();
+    const list = '@body:replacing:default';
+    const proof = '@body:confirmed:replacing:default';
+    await page.addInitScript(() => {
+      window.atOpen = { raw: { ...localStorage }, session: { ...sessionStorage } };
+    });
+    await page.evaluate(
+      ({ old, list, proof, fault }) => {
+        window.events = [];
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value, key) {
+          const request = put.apply(this, arguments);
+          if (key === proof) {
+            window.events.push('queued');
+            request.addEventListener('success', () => {
+              window.events.push('written');
+              if (fault === '确认回滚' || fault === '清单遭替换') this.transaction.abort();
+            });
+            for (const event of ['complete', 'abort'])
+              this.transaction.addEventListener(event, () => window.events.push(event));
+          }
+          return request;
+        };
+        const remove = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function (key) {
+          if (key !== old) return remove.call(this, key);
+          Storage.prototype.removeItem = remove;
+          window.events.push('refused');
+          if (fault === '清单遭替换') {
+            const receipt = JSON.parse(localStorage.getItem(list));
+            receipt[3] = '1-staged:0';
+            localStorage.setItem(list, JSON.stringify(receipt));
+            localStorage.setItem('@body:local:v3:part:1-staged:0', '其他暂存');
+          }
+          throw Error('single refusal');
+        };
+      },
+      { old, list, proof, fault },
+    );
+    const early = fault === '确认前刷新';
+    if (early) {
+      // Hold the real reader through pagehide, independent of UI speed.
+      await page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const open = indexedDB.open('body-publication-lock');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const store = db.transaction('mutex').objectStore('mutex');
+              let reading = true;
+              const stop = () => {
+                reading = false;
+                db.close();
+              };
+              addEventListener('pagehide', stop, { once: true });
+              setTimeout(stop, 3000);
+              const read = () => {
+                store.get(0).onsuccess = () => {
+                  resolve();
+                  if (reading) read();
+                };
+              };
+              read();
+            };
+          }),
+      );
+    } else await page.evaluate(readDuringFeedback);
+    await water(page).click();
+    if (!early) await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible();
+    const { events, raw } = await page.evaluate(() => ({ events: window.events, raw: { ...localStorage } }));
+    const next = JSON.parse(raw[firstHead]);
+    const [live] = Object.values(next.parts).flat();
+    expect(live).not.toBe(old);
+    expect(Object.values(JSON.parse(raw[live]))).toEqual([{ 饮水: false }]);
+    await page.reload();
+    await today(page);
+    const after = await storedState(page);
+    const arrival = await page.evaluate(() => window.atOpen);
+    expect(arrival.session['@body:handover']).toBeUndefined();
+    expect(arrival.raw[firstHead]).toBe(raw[firstHead]);
+    expect(after.token).toBe(':' + next.revision);
+    expect(after.proofs).toEqual([]);
+    if (early) expect(events).toEqual(['queued', 'refused']);
+    else
+      expect(events).toEqual(['queued', 'refused', 'written', fault === '忙时重试' ? 'complete' : 'abort']);
+    if (fault === '清单遭替换') {
+      expect(raw[old]).toBe(before.raw[old]);
+      expect(raw[firstHead + ':part:1-staged:0']).toBe('其他暂存');
+      expect(after.raw).toEqual(raw);
+      await water(page).click();
+      await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible();
+      expect((await storedState(page)).raw).toEqual(raw);
+      return;
+    }
+    expect(after.raw).toEqual({ unrelated: '保留', [firstHead]: raw[firstHead], [live]: raw[live] });
+    await water(page).click();
+    await page.reload();
+    await expect(water(page)).toBeChecked();
+    const saved = await storedState(page);
+    expect(saved.proofs).toEqual([]);
+    expect(saved.raw[old]).toBeUndefined();
+    expect(saved.raw[live]).toBeUndefined();
+    expect(saved.raw[list]).toBeUndefined();
+  });
+}
+
 // Construct a mismatched pair from a real stored profile, without writing
 // IndexedDB. All rejection cases must preserve both versions independently.
 async function pendingVersion(page) {

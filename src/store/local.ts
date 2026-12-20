@@ -30,9 +30,16 @@ type Slot = {
   authorizeRemoval: (raw: string) => Promise<SettleRemoval | undefined>;
   writer?: {
     hasProof: (key: string) => boolean;
-    stageProof: (key: string, value: string) => () => void;
+    stageProof: (
+      key: string,
+      value: string,
+    ) => {
+      cancel: () => void;
+      retain: (finish: () => void) => Promise<void>;
+    };
     proof: (key: string, value?: string | null) => Promise<string | undefined>;
   };
+  checkPublished: (raw: string) => void;
   checkReferences: (keys: string[]) => void;
   uncertain: () => void;
   published: (json: string) => void;
@@ -313,15 +320,46 @@ function replacements(storage: Storage, id: string, slot?: Slot) {
     return JSON.stringify([id, previous.revision, revision, ...suffixes]);
   }
 
-  async function prepare(raw: string, receipt: string, writes: [string, string][] = []) {
+  async function prepare(
+    raw: string,
+    receipt: string,
+    writes: [string, string][] = [],
+    retired: string[] = [],
+  ) {
     const pairs: [string, string][] = [[key, receipt]];
     if (!writer) pairs.push([confirmation, receipt]);
     await storage.multiSet(pairs);
     const expected = [...pairs, ...writes];
-    const check = new Map(await storage.multiGet([head, ...expected.map(([k]) => k)]));
+    const check = new Map(
+      await storage.multiGet([head, ...expected.map(([k]) => k), ...(writer ? retired : [])]),
+    );
     if (check.get(head) !== raw || expected.some(([k, value]) => check.get(k) !== value))
       throw Error('Cannot confirm replacement');
-    return writer?.stageProof(confirmation, receipt);
+    if (!writer || !slot) return;
+    const proof = writer.stageProof(confirmation, receipt);
+    return {
+      cancel: proof.cancel,
+      retain: (published: string) =>
+        proof.retain(() => {
+          // Still in the original writer. Use only the immutable IDs from
+          // its previous manifest, never keys supplied by a stored receipt.
+          slot.checkPublished(published);
+          if (
+            localStorage.getItem(key) !== receipt ||
+            writes.some(([k, value]) => localStorage.getItem(k) !== value)
+          )
+            throw Error('Replacement changed');
+          for (const k of retired) {
+            const value = localStorage.getItem(k);
+            if (value === null) continue;
+            if (value !== check.get(k)) throw Error('Shard changed');
+            localStorage.removeItem(k);
+            if (localStorage.getItem(k) !== null) throw Error('Incomplete shard retirement');
+          }
+          // Leave the list for recovery to verify absence and retire any
+          // proof that committed without delivering its completion event.
+        }),
+    };
   }
 
   return { receiptFor, prepare, remove, recover, clear };
@@ -504,7 +542,8 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
         await replacement.recover(stored);
         // AsyncStorage on web settles in microtasks. Keep publication and
         // successful cleanup in the same event turn as authorization.
-        const cancel = receipt && slot ? await replacement.prepare(stored!, receipt, writes) : undefined;
+        const staged =
+          receipt && slot ? await replacement.prepare(stored!, receipt, writes, retired) : undefined;
         attempted = true;
         try {
           await storage.setItem(head, json);
@@ -525,13 +564,14 @@ export function createLocalStore(storage: Storage, slot?: Slot) {
         if (receipt) {
           try {
             await replacement.remove(retired);
-            if (slot) await replacement.clear(cancel);
           } catch (error) {
+            await staged?.retain(json);
             // The standalone v3 writer has no member transitions or lock.
             // Persist its failed batch only against the exact published head.
             if (!slot && (await storage.getItem(head)) === json) await replacement.prepare(json, receipt);
             throw error;
           }
+          if (slot) await replacement.clear(staged?.cancel);
         }
       };
       if (lockCommit) await lockCommit(commit);

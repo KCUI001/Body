@@ -56,12 +56,15 @@ function receiptFor(id: string, raw: string) {
 // The v3 manifests themselves are the index. A switch republishes just the
 // destination manifest with a higher order. Deleting it reveals the previous
 // selection, including when abandoning a draft after a restart.
-async function index(storage: Storage, knownKeys?: readonly string[]) {
-  const keys = knownKeys ?? (await storage.getAllKeys());
-  const heads = keys.filter(
+function headerKeys(keys: readonly string[]) {
+  return keys.filter(
     (k) =>
       k === headFor(firstId) || (k.startsWith(memberPrefix) && !k.slice(memberPrefix.length).includes(':')),
   );
+}
+
+async function index(storage: Storage, knownKeys?: readonly string[]) {
+  const heads = headerKeys(knownKeys ?? (await storage.getAllKeys()));
   const rows = new Map(heads.length ? await storage.multiGet(heads) : []);
   return heads
     .map((key): Header => {
@@ -157,6 +160,7 @@ function browserWriter() {
   let token = '';
   let outstanding = new Set<IDBValidKey>();
   let pending: Publication | undefined;
+  let interrupted: (() => void) | undefined;
 
   function close() {
     pending = undefined;
@@ -169,6 +173,14 @@ function browserWriter() {
     // A crashed writer may leave the flag set. An upgrade can always
     // reclaim it. No profile or draft is copied to the coordination store.
     if (connection && owner) {
+      // pagehide cannot wait for a queued transaction. While we still
+      // own this publication, finish only its exact failed retirement.
+      try {
+        interrupted?.();
+      } catch {
+        // Leave the receipt intact. A subsequent reader must verify it.
+        console.warn('Could not finish shard retirement before closing');
+      }
       if (!event.persisted && pending && validPublication(pending)) {
         try {
           const slot = reloadSlot();
@@ -276,6 +288,7 @@ function browserWriter() {
 
   return {
     open: async () => connection ?? connect(),
+    retiring: () => !!interrupted,
     epoch: () => seen?.split(':')[0],
     observe(revision: string) {
       if (token === seen?.split(':')[0] + ':' + revision) seen = token;
@@ -319,18 +332,42 @@ function browserWriter() {
     },
     // Queue authorization before publishing. The localStorage commit and
     // readback run in this turn's microtasks, while the transaction is active.
-    // On success cancel the proof in the SAME transaction. An interruption
-    // leaves the put queued ahead of any ownership transfer. Never yield the
-    // writer to a competing tab between staging and publishing the head.
+    // Cancel in the same transaction on success. Only a failed cleanup
+    // needs a durable proof. A queued put can disappear on navigation.
     hasProof: (key: string) => outstanding.has(key),
     stageProof(key: string, value: string) {
       if (!connection || !owner) throw Error('Writer released');
-      const store = connection.transaction('mutex', 'readwrite').objectStore('mutex');
+      const db = connection;
+      const tx = db.transaction('mutex', 'readwrite');
+      const store = tx.objectStore('mutex');
       store.put(value, key);
       outstanding.add(key);
-      return () => {
-        store.delete(key);
-        outstanding.delete(key);
+      return {
+        cancel() {
+          store.delete(key);
+          outstanding.delete(key);
+        },
+        async retain(finish: () => void) {
+          const retry = () => {
+            if (owner && connection === db) finish();
+          };
+          interrupted = retry;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const read = store.get(key);
+              tx.oncomplete = () =>
+                read.result === value ? resolve() : reject(Error('Cannot verify replacement proof'));
+              tx.onabort = () => reject(Error('Replacement proof aborted'));
+            });
+          } catch (error) {
+            // No usable confirmation. Retry from the live writer's own
+            // verified publication only, and still report the failed save.
+            retry();
+            throw error;
+          } finally {
+            if (interrupted === retry) interrupted = undefined;
+          }
+        },
       };
     },
     // Keep the authorization with the publication lock, independent of a
@@ -511,6 +548,16 @@ export function createFamilyStore(storage: Storage) {
       check: (phase) => check(rows, phase === 'publish' ? id : undefined),
       authorizeRemoval: (raw) => authorizeRemoval(id, raw),
       writer: writer ?? undefined,
+      checkPublished(raw) {
+        // No async reads during pagehide. Require the entire family index
+        // that passed checkReferences, including the exact published head.
+        if (
+          rows[0]?.raw !== raw ||
+          headerKeys(Object.keys(localStorage)).length !== rows.length ||
+          rows.some((row) => localStorage.getItem(headFor(row.id)) !== row.raw)
+        )
+          throw Error('Publication superseded');
+      },
       checkReferences(keys) {
         const other = rows.filter((row) => row.id !== id);
         const live = new Set(other.flatMap((row) => Object.values(JSON.parse(row.raw).parts).flat()));
@@ -790,5 +837,18 @@ export function createFamilyStore(storage: Storage) {
     return { id: rows[0].id, revision: snapshot.revision, privacyRevision: snapshot.privacyRevision, epoch };
   }
 
-  return { open, begin, save, select, remove, target, refreshCurrent, pendingId: () => pending };
+  // The header is already published, possibly after a concurrent merge.
+  // Never replay a failed edit while its cleanup is waiting for confirmation.
+  const handoverTarget = () => (writer?.retiring() ? undefined : target());
+  return {
+    open,
+    begin,
+    save,
+    select,
+    remove,
+    target,
+    handoverTarget,
+    refreshCurrent,
+    pendingId: () => pending,
+  };
 }
