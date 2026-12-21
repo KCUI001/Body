@@ -88,3 +88,24 @@ test('body • restriction stays during recovery, severe triggers a stop, cleara
   assert.equal(final.stop, false);
   assert.deepEqual(data.recovery, {});
 });
+
+test('365 天记录切换趋势周期与指标后保留全部原值', () => {
+  const entries = {};
+  for (let i = 0; i < 365; i++) {
+    const date = new Date(Date.UTC(2026, 11, 19 - i)).toISOString().slice(0, 10);
+    entries[date] = { weight: 59 + (i % 3), waist: 70, hip: 90, fat: 22 };
+  }
+  const original = JSON.stringify(entries);
+  for (const days of [7, 28, 84]) {
+    for (const metric of ['weight', 'waist', 'hip', 'fat', 'bmi']) {
+      const points = series({ entries, recovery: {} }, metric, 168, '2026-12-19', days);
+      assert.equal(points.length, days);
+      for (const { date, value } of points) {
+        const entry = entries[date];
+        if (metric === 'bmi') assert.ok(Math.abs(value - entry.weight / 1.68 ** 2) < 0.06);
+        else assert.equal(value, entry[metric]);
+      }
+    }
+  }
+  assert.equal(JSON.stringify(entries), original);
+});

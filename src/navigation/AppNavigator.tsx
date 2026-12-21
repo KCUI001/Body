@@ -109,12 +109,14 @@ const Content = React.memo(function Content({
   tab,
   page,
   currentDay,
+  onTrendDate,
   open,
   setup,
 }: {
   tab: Tab;
   page: Page;
   currentDay: string;
+  onTrendDate: (date: string) => void;
   open: Tabs['open'];
   setup: () => void;
 }) {
@@ -134,7 +136,7 @@ const Content = React.memo(function Content({
   if (tab === '训练') return <TrainingScreen mode={mode} date={date} onMode={(m, d) => open('训练', d, m)} />;
   if (tab === '饮食')
     return <FoodPage date={date} meal={meal} onMeal={eat} onDate={(d) => open('饮食', d)} />;
-  if (tab === '身体') return <BodyScreen onEditProfile={setup} />;
+  if (tab === '身体') return <BodyScreen onEditProfile={setup} onTrendDate={onTrendDate} />;
   return <ProfileScreen setup={setup} />;
 });
 
@@ -200,8 +202,10 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
     origin.current = active.current;
     navigation.navigate('Setup');
   }, [navigation, origin, active]);
-  const train = (session: boolean) => open('训练', date, session ? 'session' : 'week');
-  const eat = (m?: Meal) => open('饮食', date, 'week', date > today() ? undefined : m);
+  const trendDate = useRef(currentDay);
+  const onTrendDate = React.useCallback((day: string) => {
+    trendDate.current = day;
+  }, []);
   const home = tab === '今日';
   const page = mode === 'session' ? '跟练' : mode === 'history' ? '训练日志' : meal ? '记录' + meal : tab;
   const onBack = useRef<() => boolean>(() => false);
@@ -375,6 +379,7 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                     tab={name}
                     page={tabs.pages[name]!}
                     currentDay={currentDay}
+                    onTrendDate={onTrendDate}
                     open={open}
                     setup={setup}
                   />
@@ -390,10 +395,11 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
           {coach && !paused && focused && (
             <Coach
               page={page}
-              date={date}
+              date={tab === '身体' ? trendDate.current : date}
               close={() => ask(false)}
-              train={() => train(true)}
-              eat={eat}
+              train={(day) => open('训练', day, 'session')}
+              eat={(day, m) => open('饮食', day, 'week', day > today() ? undefined : m)}
+              notify={notify}
               setup={setup}
             />
           )}

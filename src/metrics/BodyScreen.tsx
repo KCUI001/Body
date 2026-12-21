@@ -272,7 +272,7 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
   );
 }
 
-function Recovery() {
+const Recovery = React.memo(function Recovery() {
   const profile = useBody((s) => s.profile);
   const metrics = useBody((s) => s.metrics);
   const [editing, setEditing] = useState<Area | 'new'>();
@@ -309,7 +309,7 @@ function Recovery() {
       )}
     </Card>
   );
-}
+});
 
 function WeightReview({ earlier, latest, weight }: { earlier: string; latest: string; weight: number }) {
   const profile = useBody((s) => s.profile);
@@ -355,21 +355,159 @@ function WeightReview({ earlier, latest, weight }: { earlier: string; latest: st
   );
 }
 
-export default function BodyScreen({ onEditProfile }: { onEditProfile: () => void }) {
+const pageSize = 5;
+const recordArrow = <ChevronRight size={18} color={C.muted} />;
+const RecordRow = React.memo(function RecordRow({
+  date,
+  now,
+  entry,
+  metric,
+  edit,
+}: {
+  date: string;
+  now: string;
+  entry: Values;
+  metric: Metric;
+  edit: (day: string) => void;
+}) {
+  const recorded = fields.filter((key) => entry[key] != null);
+  const primary = metric !== 'bmi' && entry[metric] != null ? metric : recorded[0];
+  const title = date === now ? '今天' : date;
+  const describe = (key: Field) => labels[key] + ' ' + entry[key] + ' ' + units[key];
+  return (
+    <Tap
+      style={[row, s.record]}
+      onPress={() => edit(date)}
+      accessibilityLabel={[title, ...recorded.map(describe)].join('，')}
+    >
+      <View style={[between, { flex: 1, flexWrap: 'wrap', gap: 4 }]}>
+        <Text style={s.label}>{title}</Text>
+        <Text style={s.measurement}>
+          {primary && describe(primary)}
+          {recorded.length > 1 && <Text style={s.more}> 等 {recorded.length} 项</Text>}
+        </Text>
+      </View>
+      {recordArrow}
+    </Tap>
+  );
+});
+
+function PageLink({ label, disabled, onPress }: { label: string; disabled: boolean; onPress: () => void }) {
+  return (
+    <Tap
+      disabled={disabled}
+      onPress={onPress}
+      style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+    >
+      <Text style={[s.tabText, !disabled && s.highlight]}>{label}</Text>
+    </Tap>
+  );
+}
+
+const Pagination = React.memo(function Pagination({
+  page,
+  pages,
+  go,
+}: {
+  page: number;
+  pages: number;
+  go: (n: number) => void;
+}) {
+  const [input, setInput] = useState('');
+  const jump = Number(input);
+  const valid = Number.isInteger(jump) && jump >= 1 && jump <= pages;
+  function move(n: number) {
+    setInput('');
+    go(n);
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
+        <PageLink label="上一页" disabled={page === 1} onPress={() => move(page - 1)} />
+        <Text accessibilityLiveRegion="polite" style={s.label}>
+          第 {page} / {pages} 页
+        </Text>
+        <PageLink label="下一页" disabled={page === pages} onPress={() => move(page + 1)} />
+      </View>
+      <View style={[row, { flexWrap: 'wrap', gap: 12 }]}>
+        <Link label="首页" onPress={() => move(1)} />
+        <TextInput
+          accessibilityLabel="测量记录页码"
+          keyboardType="number-pad"
+          placeholder="页码"
+          style={[fieldStyle, { flex: 1, minWidth: 74 }]}
+          value={input}
+          onChangeText={(v) => setInput(v.replace(/[^0-9]/g, ''))}
+          onSubmitEditing={() => valid && move(jump)}
+        />
+        <PageLink label="跳转" disabled={!valid} onPress={() => move(jump)} />
+        <Link label="末页" onPress={() => move(pages)} />
+      </View>
+    </View>
+  );
+});
+
+export default function BodyScreen({
+  onEditProfile,
+  onTrendDate,
+}: {
+  onEditProfile: () => void;
+  onTrendDate: (date: string) => void;
+}) {
   const metrics = useBody((s) => s.metrics);
   const profile = useBody((s) => s.profile);
   const [metric, setMetric] = useState<Metric>('weight');
   const [days, setDays] = useState(28);
   const [day, setDay] = useState<string>();
   const [edit, setEdit] = useState<string>();
-  const [count, setCount] = useState(5);
+  const [requestedPage, setPage] = useState(1);
   const now = today();
-  const points = series(metrics, metric, profile.height, now, days);
+  const points = React.useMemo(
+    () => series(metrics, metric, profile.height, now, days),
+    [metrics, metric, profile.height, now, days],
+  );
   const measured = points.filter((p) => p.value !== undefined);
   const selected = points.find((p) => p.date === day) ?? measured[measured.length - 1];
-  const records = Object.keys(metrics.entries).sort().reverse();
+  React.useLayoutEffect(() => onTrendDate(selected?.date ?? now), [selected?.date, now, onTrendDate]);
+  const records = React.useMemo(() => Object.keys(metrics.entries).sort().reverse(), [metrics.entries]);
+  const pages = Math.ceil(records.length / pageSize);
+  const page = Math.min(requestedPage, pages);
   const pair = metric === 'weight' && repeatedWeight(metrics.entries, records, now);
   const needsHeight = metric === 'bmi' && !profile.height;
+  const periodsButtons = React.useMemo(
+    () =>
+      periods.map((n) => (
+        <Tap
+          key={n}
+          style={[s.period, days === n && { backgroundColor: 'white' }]}
+          accessibilityState={{ selected: n === days }}
+          onPress={() => {
+            setDays(n);
+            setDay(undefined);
+          }}
+        >
+          <Text style={[s.tabText, days === n && s.highlight]}>{n === 7 ? '7天' : n / 7 + '周'}</Text>
+        </Tap>
+      )),
+    [days],
+  );
+  const modesButtons = React.useMemo(
+    () =>
+      modes.map((key) => (
+        <Tap
+          key={key}
+          accessibilityState={{ selected: key === metric }}
+          onPress={() => {
+            setMetric(key);
+            setDay(undefined);
+          }}
+          style={[s.tab, metric === key && { borderBottomColor: C.blue }]}
+        >
+          <Text style={[s.tabText, metric === key && s.highlight]}>{labels[key]}</Text>
+        </Tap>
+      )),
+    [metric],
+  );
   const saved = (date: string, key: Metric) => {
     setMetric(key);
     setDay(date);
@@ -386,19 +524,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
           </Tap>
         </View>
         <View style={[row, { flexWrap: 'wrap', borderBottomColor: C.line, borderBottomWidth: 1 }]}>
-          {modes.map((key) => (
-            <Tap
-              key={key}
-              accessibilityState={{ selected: key === metric }}
-              onPress={() => {
-                setMetric(key);
-                setDay(undefined);
-              }}
-              style={[s.tab, metric === key && { borderBottomColor: C.blue }]}
-            >
-              <Text style={[s.tabText, metric === key && s.highlight]}>{labels[key]}</Text>
-            </Tap>
-          ))}
+          {modesButtons}
         </View>
         <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
           <View>
@@ -417,21 +543,7 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
               <Hint>{needsHeight ? '缺少身高' : '暂无记录'}</Hint>
             )}
           </View>
-          <View style={[row, { backgroundColor: C.bg, borderRadius: 12, padding: 3 }]}>
-            {periods.map((n) => (
-              <Tap
-                key={n}
-                style={[s.period, days === n && { backgroundColor: 'white' }]}
-                accessibilityState={{ selected: n === days }}
-                onPress={() => {
-                  setDays(n);
-                  setDay(undefined);
-                }}
-              >
-                <Text style={[s.tabText, days === n && s.highlight]}>{n === 7 ? '7天' : n / 7 + '周'}</Text>
-              </Tap>
-            ))}
-          </View>
+          <View style={[row, { backgroundColor: C.bg, borderRadius: 12, padding: 3 }]}>{periodsButtons}</View>
         </View>
         {measured.length >= 2 ? (
           <>
@@ -465,31 +577,17 @@ export default function BodyScreen({ onEditProfile }: { onEditProfile: () => voi
       {!!records.length && (
         <Card style={{ gap: 10 }}>
           <Title>测量记录</Title>
-          {records.slice(0, count).map((date) => {
-            const entry = metrics.entries[date];
-            const recorded = fields.filter((key) => entry[key] != null);
-            const primary = metric !== 'bmi' && entry[metric] != null ? metric : recorded[0];
-            const title = date === now ? '今天' : date;
-            const describe = (key: Field) => labels[key] + ' ' + entry[key] + ' ' + units[key];
-            return (
-              <Tap
-                key={date}
-                style={[row, s.record]}
-                onPress={() => setEdit(date)}
-                accessibilityLabel={[title, ...recorded.map(describe)].join('，')}
-              >
-                <View style={[between, { flex: 1, flexWrap: 'wrap', gap: 4 }]}>
-                  <Text style={s.label}>{title}</Text>
-                  <Text style={s.measurement}>
-                    {primary && describe(primary)}
-                    {recorded.length > 1 && <Text style={s.more}> 等 {recorded.length} 项</Text>}
-                  </Text>
-                </View>
-                <ChevronRight size={18} color={C.muted} />
-              </Tap>
-            );
-          })}
-          {records.length > count && <Link label="查看更早记录" onPress={() => setCount(count + 15)} />}
+          {records.slice((page - 1) * pageSize, page * pageSize).map((date) => (
+            <RecordRow
+              key={date}
+              date={date}
+              now={now}
+              metric={metric}
+              entry={metrics.entries[date]}
+              edit={setEdit}
+            />
+          ))}
+          {pages > 1 && <Pagination page={page} pages={pages} go={setPage} />}
         </Card>
       )}
       {edit && <MeasurementEditor initial={edit} close={() => setEdit(undefined)} saved={saved} />}

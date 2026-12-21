@@ -3,6 +3,7 @@ import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-na
 import { Dialog, useDialog } from './Dialog';
 import { ArrowUp, ShieldAlert, Sparkles, X } from 'lucide-react-native';
 import { useBody } from '../store/body';
+import { useMemberLabel } from '../navigation/MemberPicker';
 import { replaceCurrent } from '../training/model';
 import { PortionSheet } from '../food/PortionSheet';
 import type { Meal } from '../food/model';
@@ -43,22 +44,53 @@ type Props = {
   close: () => void;
   page: string;
   date: string;
-  eat: (m?: Meal) => void;
-  train: () => void;
+  notify: (notice: string) => void;
+  eat: (day: string, m?: Meal) => void;
+  train: (day: string) => void;
   setup: () => void;
 };
 type Portion = Extract<Action, { kind: 'portion' }> & { date: string };
 
+type Answer = Reply & { question: string; basedOn: Context };
+type Thread = { answer: Answer; details: boolean; text: string };
+
 export default function Coach(props: Props) {
+  const [date, setDate] = useState(props.date);
+  const [thread, restore] = useState<Thread>();
   const [portion, select] = useState<Portion>();
   const blocked = useBody((s) => s.blocked);
   const paused = useBody((s) => s.paused);
   if (paused) return null;
-  if (portion && !blocked && props.date === portion.date && portion.date <= today())
+  if (portion && !blocked && date === portion.date && date <= today())
     return (
-      <PortionSheet date={portion.date} selection={portion} close={props.close} saved={() => props.eat()} />
+      <PortionSheet
+        fromCoach
+        date={date}
+        selection={portion}
+        close={() => select(undefined)}
+        saved={() => {
+          props.close();
+          props.eat(date);
+          props.notify(date + ' · ' + portion.meal + ' 已记录');
+        }}
+      />
     );
-  return <Conversation key={props.date + props.page} {...props} select={select} />;
+  return (
+    <Conversation
+      key={date}
+      {...props}
+      date={date}
+      thread={thread}
+      reset={() => {
+        restore(undefined);
+        setDate(today());
+      }}
+      select={(p, t) => {
+        restore(t);
+        select(p);
+      }}
+    />
+  );
 }
 
 function Conversation({
@@ -69,7 +101,9 @@ function Conversation({
   train,
   setup,
   select,
-}: Props & { select: (p: Portion) => void }) {
+  thread,
+  reset,
+}: Props & { thread?: Thread; reset: () => void; select: (p: Portion, t: Thread) => void }) {
   // Finish the first dialog's exit before mounting the shared portion editor.
   const next = React.useRef<Portion>();
   const submitting = React.useRef(false);
@@ -78,9 +112,7 @@ function Conversation({
     if (!portion) return close();
     const state = useBody.getState();
     if (state.blocked || state.paused || portion.date > today()) return close();
-    select(portion);
-    // Keep the meal and backfill date visible behind the confirmation sheet.
-    eat(portion.meal);
+    if (answer) select(portion, { answer, details, text });
   });
   const profile = useBody((s) => s.profile);
   const training = useBody((s) => s.training);
@@ -94,17 +126,20 @@ function Conversation({
     [page, date, profile, training, food, now],
   );
   const ex = context.current?.exercise;
+  const member = useMemberLabel();
+  const empty =
+    !training.logs[date] && !Object.values(food.log[date] ?? {}).some((entries) => entries?.length);
   const year = date.slice(0, 4) !== now.slice(0, 4) ? date.slice(0, 4) + '年' : '';
   const caption = [
-    demo && '示例',
-    date !== now && year + dateLabel(date),
+    demo ? '示例' : member,
+    (date === now ? '今天 ' : '') + year + dateLabel(date),
     page === '跟练' && ex ? '跟练 / ' + ex.name : (context.meal || date !== now) && page,
   ]
     .filter(Boolean)
     .join(' · ');
-  const [text, change] = useState('');
-  const [answer, reply] = useState<Reply & { question: string; basedOn: Context }>();
-  const [details, expand] = useState(false);
+  const [text, change] = useState(thread?.text ?? '');
+  const [answer, reply] = useState<Answer | undefined>(thread?.answer);
+  const [details, expand] = useState(thread?.details ?? false);
   const pane = React.useRef<ScrollView>(null);
   const choices = questions(context).slice(0, context.meal || page === '跟练' ? 2 : 3);
 
@@ -150,15 +185,15 @@ function Conversation({
         });
         break;
       case 'eat':
-        motion.dismiss(() => eat(action.meal));
+        motion.dismiss(() => eat(date, action.meal));
         break;
       case 'train':
-        motion.dismiss(train);
+        motion.dismiss(() => train(date));
         break;
       case 'swap':
         motion.submit(
           () => state.patch({ training: replaceCurrent(state.profile, state.training, date) }),
-          train,
+          () => train(date),
         );
         break;
     }
@@ -192,9 +227,18 @@ function Conversation({
             <StopNotice setup={() => motion.dismiss(setup)} />
           ) : (
             <>
-              {!!caption && <Hint>{caption}</Hint>}
+              <View style={{ gap: 4 }}>
+                <Hint>{caption}</Hint>
+                {date > now ? (
+                  <Hint>未来日期只读，不能记餐。</Hint>
+                ) : (
+                  empty && <Hint>当天暂无训练或饮食记录。</Hint>
+                )}
+                {date !== now && <Link label="切回今天" onPress={reset} />}
+              </View>
               {answer ? (
                 <View style={{ gap: 12 }}>
+                  <Hint>你问：{answer.question}</Hint>
                   {answer.warning && <Hint style={{ color: C.red }}>{answer.warning}</Hint>}
                   <Text style={{ fontSize: 16, color: C.ink, lineHeight: 26 }}>{answer.text}</Text>
                   {answer.action && (

@@ -12,6 +12,7 @@ type Props = {
   date: string;
   selection: Selection;
   close: () => void;
+  fromCoach?: boolean;
   saved?: () => void;
 };
 
@@ -22,7 +23,7 @@ const fields = [
   ['fat', '脂肪（克）'],
 ] as const;
 
-export function PortionSheet({ date, selection, close, saved }: Props) {
+export function PortionSheet({ date, selection, close, saved, fromCoach }: Props) {
   const food = useBody((s) => s.food);
   const profile = useBody((s) => s.profile);
   const patch = useBody((s) => s.patch);
@@ -82,6 +83,11 @@ export function PortionSheet({ date, selection, close, saved }: Props) {
                 <X size={21} color={C.ink} />
               </Tap>
             </View>
+            {fromCoach && (
+              <Hint>
+                {date} · {meal}
+              </Hint>
+            )}
             {!item && (
               <>
                 <TextInput
