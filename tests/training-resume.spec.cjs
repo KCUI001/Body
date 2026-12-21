@@ -35,7 +35,7 @@ for (const entry of ['底栏训练', '今日继续训练']) {
   test(entry + '保留第二组草稿，连点只新增一组并在日志显示实际输入', async ({ page }) => {
     await secondSet(page);
     await tab(page, '今日');
-    await expect(page.getByText('1 / 12 组', { exact: true })).toBeVisible();
+    await expect(page.getByText('已完成 1 / 12 组', { exact: true })).toBeVisible();
     if (entry === '底栏训练') await tab(page, '训练');
     else await press(page, '继续训练');
 
