@@ -41,6 +41,36 @@ async function add(get, name) {
   return get().activeId;
 }
 
+test('快捷改头像保留草稿称呼与健康选择，切换中及过期的编辑和删除均无效', async () => {
+  const { open } = device();
+  const s = await open();
+  const firstId = await add(s, '同名');
+  const secondId = await add(s, '同名');
+  const current = { ...s().profile, restrictions: ['肩'], skipped: [3], avatarId: 'mint-01' };
+  s().patch({ profile: current });
+  const draft = draftFor({ ...current, name: '待确认', restrictions: [] }, 3);
+  s().patch({ draft });
+  const before = personalData(s());
+  const profile = { ...current, avatarId: undefined };
+  s().patch({ profile });
+  assert.deepEqual(personalData(s()), { ...before, profile });
+  assert.deepEqual(s().draft, { ...draft, profile: { ...draft.profile, avatarId: undefined } });
+  const old = s();
+  const switchToFirst = old.switchMember(firstId);
+  old.patch({ profile: { ...profile, name: '切换中' } });
+  assert.equal(await old.erase(), false);
+  assert.equal(await switchToFirst, true);
+  old.patch({ profile: { ...profile, name: '过期' } });
+  assert.equal(await old.erase(), false);
+  assert.equal(s().profile.name, '同名');
+  assert.equal(await s().switchMember(secondId), true);
+  assert.equal(await old.erase(), false);
+  assert.equal(s().profile.name, '同名');
+  assert.equal(s().profile.avatarId, undefined);
+  assert.equal(s().draft.profile.name, '待确认');
+  assert.deepEqual(s().draft.profile.restrictions, []);
+});
+
 test('同意前不写示例或新增档案，重开新增草稿后取消还原原人的改档草稿', async () => {
   const { map, open } = device();
   const s = await open();

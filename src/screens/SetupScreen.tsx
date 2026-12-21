@@ -40,6 +40,9 @@ export default function SetupScreen({
   const unsaved = useBody((s) => s.unsaved);
   const retry = useBody((s) => s.retry);
   const finishing = React.useRef(false);
+  // Explicit choices (including reselecting a suggested default) confirm a skipped
+  // step. Merely visiting it while editing another field does not.
+  const edited = React.useRef(new Set<number>());
   const creating = demo || adding;
   const needsSave = adding && unsaved;
   const [consent, setConsent] = useState(!creating || (hasDraft && !legacy));
@@ -54,13 +57,17 @@ export default function SetupScreen({
   }
   const text = (field: Parameters<typeof editDraftText>[0], raw: string) => {
     setError('');
+    edited.current.add(step);
     editDraftText(field, raw);
   };
   const update = (delta: Partial<Draft>) => {
     setError('');
     patch({ draft: { ...currentDraft(), ...delta } });
   };
-  const edit = (delta: Partial<Profile>) => update({ profile: { ...currentDraft().profile, ...delta } });
+  const edit = (delta: Partial<Profile>) => {
+    edited.current.add(step);
+    update({ profile: { ...currentDraft().profile, ...delta } });
+  };
   const move = (newStep: number) => {
     void flushDraft();
     update({ step: newStep });
@@ -68,12 +75,14 @@ export default function SetupScreen({
   async function next(skip = false) {
     if (useBody.getState().switching || needsSave) return;
     void flushDraft();
-    const result = advance(currentDraft(), skip);
+    const draft = currentDraft();
+    const result = advance(draft, skip, creating || edited.current.has(draft.step));
     if ('error' in result) {
       setError(result.error);
       return;
     }
     if (result.step < steps.length) {
+      edited.current.delete(draft.step);
       update(result);
       return;
     }
@@ -105,6 +114,8 @@ export default function SetupScreen({
     edit({ restrictions: list.includes(area) ? list.filter((x) => x !== area) : [...list, area] });
   }
   const allergy = useBody((s) => s.draft?.allergyText);
+  // activate clears the draft before navigation removes this screen.
+  if (finishing.current && !hasDraft) return null;
   return (
     <SetupSteps
       {...{

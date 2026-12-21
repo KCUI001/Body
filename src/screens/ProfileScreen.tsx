@@ -1,7 +1,20 @@
 import React, { useState } from 'react';
-import { View, Text, Switch, Linking, Platform, Pressable } from 'react-native';
+import {
+  AppState,
+  ScrollView,
+  TextInput,
+  View,
+  Text,
+  Switch,
+  Linking,
+  Platform,
+  Pressable,
+} from 'react-native';
 import { Download, Trash2, ShieldCheck, ChevronRight, UserRound } from 'lucide-react-native';
 import PreviewHost from './onboarding/PreviewHost';
+import { Avatar, avatarNames } from '../components/Avatars';
+import { Dialog, useDialog } from '../components/Dialog';
+import { avatarIds } from '../types';
 import { headFor, memberPrefix, firstId } from '../store/local';
 import { useBody } from '../store/body';
 import { TabActive } from '../navigation/TabHost';
@@ -17,7 +30,7 @@ import {
 } from '../utils/calculations';
 import { exportData } from '../utils/export';
 import { ruleVersion } from '../utils/safety';
-import { Button, Card, Title, C, Tap, Hint, Link, between, row } from '../ui';
+import { Button, Card, Title, C, Tap, Hint, Link, between, row, fieldStyle } from '../ui';
 import Constants from 'expo-constants';
 
 type Session = ReturnType<typeof useBody.getState>;
@@ -136,24 +149,97 @@ function PreviewEntry() {
   );
 }
 
+// Legacy native Suspense may freeze the subtree before it observes TabActive.
+// Keep tab changes behind a modal until the user cancels or finishes deletion.
+function DeleteConfirmation({
+  close,
+  busy,
+  children,
+}: {
+  close: () => void;
+  busy: boolean;
+  children: React.ReactNode;
+}) {
+  const motion = useDialog(close);
+  if (Platform.OS === 'web') return <View style={{ gap: 12 }}>{children}</View>;
+  return (
+    <Dialog motion={busy ? { ...motion, close: () => {} } : motion}>
+      <Card style={{ width: '100%', maxWidth: 440, maxHeight: '94%' }}>
+        <ScrollView contentContainerStyle={{ gap: 12 }}>{children}</ScrollView>
+      </Card>
+    </Dialog>
+  );
+}
+
 function DeleteData({ member }: { member: string }) {
+  const active = React.useContext(TabActive);
+  const activeId = useBody((s) => s.activeId);
+  const sessionKey = useBody((s) => s.sessionKey);
+  const storedDraft = useBody((s) => s.storedDraft);
   const erase = useBody((s) => s.erase);
   const demo = useBody((s) => s.demo);
   const legacy = useBody((s) => s.legacy);
   const unconfirmed = useBody((s) => s.removalUnconfirmed);
   const switching = useBody((s) => s.switching);
   const [confirm, set] = useState(false);
-  const [error, fail] = useState(false);
+  const [error, fail] = useState<'changed' | 'failed' | null>(null);
   const [busy, wait] = useState(false);
+  const target = React.useRef<
+    (Pick<Session, 'activeId' | 'sessionKey' | 'demo' | 'storedDraft' | 'erase'> & { busy: boolean }) | null
+  >(null);
+  const reset = React.useCallback(() => {
+    target.current = null;
+    set(false);
+    fail(null);
+    wait(false);
+  }, []);
+  React.useLayoutEffect(() => {
+    if (!active) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') reset();
+    });
+    // A frozen tab can suspend before its children render the inactive context.
+    return () => {
+      subscription.remove();
+      reset();
+    };
+  }, [active, activeId, sessionKey, demo, storedDraft, member, reset]);
+  React.useEffect(() => {
+    if (Platform.OS !== 'web' || !active || !confirm) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !target.current?.busy) reset();
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [active, confirm, reset]);
   async function remove() {
+    const expected = target.current;
+    if (!expected || expected.busy) return;
+    const current = useBody.getState();
+    if (
+      !active ||
+      AppState.currentState !== 'active' ||
+      current.switching ||
+      current.activeId !== expected.activeId ||
+      current.sessionKey !== expected.sessionKey ||
+      current.demo !== expected.demo ||
+      current.storedDraft !== expected.storedDraft ||
+      current.erase !== expected.erase
+    ) {
+      reset();
+      fail('changed');
+      return;
+    }
+    expected.busy = true;
     wait(true);
-    if (!(await erase())) {
-      fail(true);
+    if (!(await expected.erase()) && target.current === expected) {
+      fail('failed');
+      expected.busy = false;
       wait(false);
     }
   }
   return confirm ? (
-    <View style={{ gap: 12 }}>
+    <DeleteConfirmation close={reset} busy={busy}>
       <Title style={{ color: C.red }}>永久删除「{member}」？</Title>
       <Hint>
         {demo
@@ -172,17 +258,121 @@ function DeleteData({ member }: { member: string }) {
         </Hint>
       )}
       <Button variant="danger" disabled={busy || switching} label="确认永久删除" onPress={remove} />
-      <Button variant="soft" disabled={busy} label="取消" onPress={() => set(false)} />
-    </View>
+      <Button variant="soft" disabled={busy} label="取消" onPress={reset} />
+    </DeleteConfirmation>
   ) : (
-    <Tap style={[row, { gap: 10, minHeight: 44 }]} onPress={() => set(true)}>
-      <Trash2 color={C.red} size={20} />
-      <Text style={{ color: C.red, fontSize: 16, flexShrink: 1 }}>
-        {demo ? '删除建档草稿' : '删除当前档案'}
-      </Text>
-    </Tap>
+    <>
+      {error === 'changed' && <Hint style={{ color: C.red }}>档案已变更，请重新核对后再删除。</Hint>}
+      <Tap
+        disabled={!active || switching}
+        style={[row, { gap: 10, minHeight: 44 }]}
+        onPress={() => {
+          if (AppState.currentState !== 'active') return;
+          fail(null);
+          target.current = { activeId, sessionKey, demo, storedDraft, erase, busy: false };
+          set(true);
+        }}
+      >
+        <Trash2 color={C.red} size={20} />
+        <Text style={{ color: C.red, fontSize: 16, flexShrink: 1 }}>
+          {demo ? '删除建档草稿' : '删除当前档案'}
+        </Text>
+      </Tap>
+    </>
   );
 }
+
+function canRename(s: Session) {
+  return s.ready && !!s.activeId && !s.demo && !s.paused && !s.switching && !s.unsaved && !s.failed;
+}
+
+function IdentityEditor({ close }: { close: () => void }) {
+  const motion = useDialog(close, { submitDuration: 0 });
+  const [{ activeId, sessionKey, profile, patch }] = useState(() => useBody.getState());
+  const [name, setName] = useState(profile.name);
+  const [avatarId, setAvatar] = useState(profile.avatarId);
+  const [changed, warn] = useState(false);
+  function save() {
+    const current = useBody.getState();
+    if (
+      !canRename(current) ||
+      current.activeId !== activeId ||
+      current.sessionKey !== sessionKey ||
+      current.patch !== patch
+    ) {
+      warn(true);
+      return;
+    }
+    // Use the regular write queue and the visible "重试保存" action on 我的.
+    motion.submit(() => {
+      if (name !== current.profile.name || avatarId !== current.profile.avatarId)
+        patch({ profile: { ...current.profile, name, avatarId } });
+    });
+  }
+  return (
+    <Dialog motion={motion}>
+      <Card style={{ width: '100%', maxWidth: 440, maxHeight: '94%' }}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
+          <Title>修改称呼与头像</Title>
+          <TextInput
+            accessibilityLabel="称呼"
+            placeholder="称呼（选填，最多 16 字）"
+            placeholderTextColor={C.muted}
+            style={fieldStyle}
+            value={name}
+            maxLength={16}
+            onChangeText={setName}
+          />
+          <View style={[row, { gap: 8, flexWrap: 'wrap' }]}>
+            {avatarIds.map((id) => {
+              const selected = avatarId === id;
+              return (
+                <Tap
+                  key={id}
+                  accessibilityLabel={'头像，' + avatarNames[id]}
+                  accessibilityState={{ selected }}
+                  onPress={() => setAvatar(selected ? undefined : id)}
+                  style={{
+                    padding: 2,
+                    borderWidth: 2,
+                    borderRadius: 24,
+                    borderColor: selected ? C.blue : 'transparent',
+                  }}
+                >
+                  <Avatar id={id} size={36} />
+                </Tap>
+              );
+            })}
+          </View>
+          <Hint>训练和饮食计划保持不变。</Hint>
+          {changed && (
+            <Text accessibilityRole="alert" style={{ color: C.red }}>
+              档案已变更，请返回核对当前成员。
+            </Text>
+          )}
+          <Button label="保存称呼与头像" onPress={save} disabled={changed || name.length > 16} />
+          <Button label="取消" variant="soft" onPress={motion.close} />
+        </ScrollView>
+      </Card>
+    </Dialog>
+  );
+}
+
+function IdentityEntry() {
+  const active = React.useContext(TabActive);
+  const enabled = useBody(canRename) && active;
+  const [open, setOpen] = useState(false);
+  React.useLayoutEffect(() => {
+    if (!enabled) setOpen(false);
+  }, [enabled]);
+  return (
+    <>
+      <Button label="修改称呼与头像" variant="soft" disabled={!enabled} onPress={() => setOpen(true)} />
+      {open && enabled && <IdentityEditor close={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function SystemAccess() {
   const [open, setOpen] = useState(false);
   return (
@@ -248,6 +438,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               <ChevronRight color={C.blue} size={18} />
             </View>
           </Tap>
+          {!demo && <IdentityEntry />}
           <View style={{ gap: 6 }}>
             <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
               <Text style={{ fontSize: 16, color: C.ink }}>{goals[p.goal]}</Text>

@@ -6,9 +6,13 @@ export const labels = { age: '年龄', height: '身高', weight: '体重' };
 export const range = { age: [1, 110, '岁'], height: [100, 250, 'cm'], weight: [25, 350, 'kg'] } as const;
 export type Field = keyof typeof range;
 
-export function advance(draft: Draft, skip = false): { error: string } | { profile: Profile; step: number } {
+export function advance(
+  draft: Draft,
+  skip = false,
+  confirmStep = true,
+): { error: string } | { profile: Profile; step: number } {
   const { step, profile: p, numbers } = draft;
-  const nextP = { ...p, skipped: p.skipped.filter((i) => i !== step) };
+  const nextP = { ...p };
   if (step === 0) {
     for (const field of Object.keys(range) as Field[]) {
       const [min, max, unit] = range[field];
@@ -37,7 +41,11 @@ export function advance(draft: Draft, skip = false): { error: string } | { profi
       nextP[field] = val;
     }
   }
-  if (skip && step > 0) nextP.skipped.push(step);
+  if (skip && step > 0) {
+    if (!p.skipped.includes(step)) nextP.skipped = [...p.skipped, step];
+  } else if (confirmStep) {
+    nextP.skipped = p.skipped.filter((i) => i !== step);
+  }
 
   return { profile: nextP, step: step + 1 };
 }

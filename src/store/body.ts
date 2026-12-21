@@ -121,15 +121,22 @@ export function personalData(s: State): Data {
   return { profile, food, training, metrics, habits, hidden, risk };
 }
 
-// An unfinished profile edit must not undo later recovery or weight entries.
+// An unfinished profile edit must not undo later identity, recovery or weight changes.
 function syncProfile(draft: Draft | null, before: Profile, after: Profile) {
   if (!draft || before === after) return draft;
   const { weight, restrictions } = after;
   const weightChanged = weight !== before.weight;
+  const identity = {
+    ...(before.name !== after.name && { name: after.name }),
+    ...(before.avatarId !== after.avatarId && { avatarId: after.avatarId }),
+  };
+  if (!weightChanged && before.restrictions === restrictions)
+    return { ...draft, profile: { ...draft.profile, ...identity } };
   return {
     ...draft,
     profile: {
       ...draft.profile,
+      ...identity,
       ...(weightChanged ? { weight } : {}),
       restrictions: [
         ...new Set([
