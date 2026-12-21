@@ -6,6 +6,29 @@ export const labels = { age: '年龄', height: '身高', weight: '体重' };
 export const range = { age: [1, 110, '岁'], height: [100, 250, 'cm'], weight: [25, 350, 'kg'] } as const;
 export type Field = keyof typeof range;
 
+export function stepChanged({ step, profile: p }: Draft, saved: Profile) {
+  const sameSelections = (a: string[], b: string[]) =>
+    a.length === b.length && a.every((item) => b.includes(item));
+  switch (step) {
+    case 1:
+      return p.goal !== saved.goal;
+    case 2:
+      return (
+        p.days !== saved.days ||
+        p.minutes !== saved.minutes ||
+        p.equipment !== saved.equipment ||
+        p.experience !== saved.experience ||
+        p.venue !== saved.venue
+      );
+    case 3:
+      return p.special !== saved.special || !sameSelections(p.restrictions, saved.restrictions);
+    case 4:
+      return p.diet !== saved.diet || p.allergies.join('、') !== saved.allergies.join('、');
+    default:
+      return false;
+  }
+}
+
 export function advance(
   draft: Draft,
   skip = false,

@@ -9,7 +9,7 @@ import {
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
-import { ArrowLeft, Check } from 'lucide-react-native';
+import { ArrowLeft, Check, ChevronDown } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, C, Card, fieldStyle, Hint, between, Link, row, Tap, Title } from '../../ui';
 import { Avatar, avatarNames } from '../../components/Avatars';
@@ -29,21 +29,27 @@ function Choices<T extends string | number>({
   value,
   onPick,
   labels,
+  compact,
 }: {
   values: readonly T[];
   value: T | T[];
   onPick: (x: T) => void;
   labels?: Partial<Record<T, string>>;
+  compact?: boolean;
 }) {
   return (
-    <View style={{ ...row, gap: 10, flexWrap: 'wrap' }}>
+    <View style={{ ...row, gap: compact ? 6 : 10, flexWrap: 'wrap' }}>
       {values.map((x) => {
         const selected = Array.isArray(value) ? value.includes(x) : x === value;
         return (
           <Tap
             key={x}
             accessibilityState={{ selected }}
-            style={[s.chip, selected && { backgroundColor: C.pale, borderColor: C.blue }]}
+            style={[
+              s.chip,
+              compact && { paddingHorizontal: 8 },
+              selected && { backgroundColor: C.pale, borderColor: C.blue },
+            ]}
             onPress={() => onPick(x)}
           >
             <Text
@@ -109,7 +115,7 @@ export default function SetupSteps(props: Props) {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: stacked ? 12 : 20, alignItems: 'center' }}
         >
-          <View style={{ width: '100%', maxWidth: 610, gap: 20 }}>
+          <View style={{ width: '100%', maxWidth: 610, gap: step === 2 ? 12 : 20 }}>
             <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
               <Tap onPress={leave} style={{ ...row, minHeight: 44, gap: 5 }}>
                 <ArrowLeft size={20} color={C.ink} />
@@ -118,7 +124,7 @@ export default function SetupSteps(props: Props) {
               <Brand size={29} />
             </View>
 
-            <Card style={stacked && { padding: 16 }}>
+            <Card style={[stacked && { padding: 16 }, step === 2 && { padding: 16, gap: 10 }]}>
               <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
                 <Text style={[s.label, { color: C.blue }]}>
                   {adding ? '家人档案' : steps[step]}　{step + 1} / {steps.length}
@@ -285,35 +291,7 @@ function Form({
           onPick={(goal) => edit({ goal })}
         />
       )}
-      {step === 2 && (
-        <>
-          <Text style={s.label}>训练经验</Text>
-          <Choices
-            values={['初学', '进阶'] as const}
-            value={p.experience}
-            onPick={(experience) => edit({ experience })}
-          />
-          <Text style={s.label}>训练场地（选填）</Text>
-          <Choices
-            values={['居家', '户外', '健身房', '不固定', ''] as const}
-            labels={{ '': '不填写' }}
-            value={p.venue ?? ''}
-            onPick={(venue) => edit({ venue: venue || undefined })}
-          />
-          <Text style={s.label}>可用器械</Text>
-          <Hint>场地只做记录，请按实际能用的器械选择。</Hint>
-          <Choices
-            values={['徒手', '哑铃', '健身房'] as const}
-            labels={{ 健身房: '健身房器械' }}
-            value={p.equipment}
-            onPick={(equipment) => edit({ equipment })}
-          />
-          <Text style={s.label}>每周天数</Text>
-          <Choices values={[1, 2, 3, 4, 5, 6]} value={p.days} onPick={(days) => edit({ days })} />
-          <Text style={s.label}>每次时长（分钟）</Text>
-          <Choices values={[15, 25, 35, 45, 60]} value={p.minutes} onPick={(minutes) => edit({ minutes })} />
-        </>
-      )}
+      {step === 2 && <TrainingConditions profile={p} edit={edit} />}
       {step === 3 && (
         <>
           <Hint>训练会避开所选部位。没有限制可留空。</Hint>
@@ -376,7 +354,76 @@ function Form({
     </>
   );
 }
+
+function TrainingConditions({ profile: p, edit }: Pick<Props, 'edit'> & { profile: Profile }) {
+  const [expanded, setExpanded] = React.useState(false);
+  return (
+    <>
+      <View style={s.group}>
+        <Text style={s.label}>每周天数</Text>
+        <Choices compact values={[1, 2, 3, 4, 5, 6]} value={p.days} onPick={(days) => edit({ days })} />
+      </View>
+      <View style={s.group}>
+        <Text style={s.label}>每次时长（分钟）</Text>
+        <Choices
+          compact
+          values={[15, 25, 35, 45, 60]}
+          value={p.minutes}
+          onPick={(minutes) => edit({ minutes })}
+        />
+      </View>
+      <View style={s.group}>
+        <Text style={s.label}>可用器械</Text>
+        <Choices
+          compact
+          values={['徒手', '哑铃', '健身房'] as const}
+          labels={{ 健身房: '健身房器械' }}
+          value={p.equipment}
+          onPick={(equipment) => edit({ equipment })}
+        />
+      </View>
+      <View style={s.group}>
+        <Text style={s.label}>训练经验</Text>
+        <Choices
+          compact
+          values={['初学', '进阶'] as const}
+          value={p.experience}
+          onPick={(experience) => edit({ experience })}
+        />
+      </View>
+      <Tap
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded(!expanded)}
+        style={[row, { gap: 6, minHeight: 44 }]}
+      >
+        <Text style={[s.label, { flexShrink: 1, color: C.blue }]}>
+          {p.venue && !expanded ? '更多设置 · ' + p.venue : '更多设置'}
+        </Text>
+        <ChevronDown
+          size={18}
+          color={C.blue}
+          style={{ transform: [{ rotate: expanded ? '180deg' : '0deg' }] }}
+        />
+      </Tap>
+      {expanded && (
+        <View style={s.group}>
+          <Text style={s.label}>训练场地（选填）</Text>
+          <Hint>场地只做记录。</Hint>
+          <Choices
+            compact
+            values={['居家', '户外', '健身房', '不固定', ''] as const}
+            labels={{ '': '不填写' }}
+            value={p.venue ?? ''}
+            onPick={(venue) => edit({ venue: venue || undefined })}
+          />
+        </View>
+      )}
+    </>
+  );
+}
+
 const s = StyleSheet.create({
+  group: { gap: 6 },
   label: { fontSize: 16, fontWeight: '600', color: C.ink },
   copy: { fontSize: 16, lineHeight: 24, color: C.ink },
   chip: {

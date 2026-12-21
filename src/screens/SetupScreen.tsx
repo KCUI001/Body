@@ -5,7 +5,7 @@ import type { Profile, Area } from '../types';
 import { steps } from '../utils/calculations';
 import { today } from '../utils/date';
 import { profileReceipt, type ProfileReceipt } from './profileReceipt';
-import { advance } from './onboarding/reducer';
+import { advance, stepChanged } from './onboarding/reducer';
 import SetupSteps from './onboarding/SetupSteps';
 
 export default function SetupScreen({
@@ -76,7 +76,9 @@ export default function SetupScreen({
     if (useBody.getState().switching || needsSave) return;
     void flushDraft();
     const draft = currentDraft();
-    const result = advance(draft, skip, creating || edited.current.has(draft.step));
+    const confirmed =
+      creating || edited.current.has(draft.step) || stepChanged(draft, useBody.getState().profile);
+    const result = advance(draft, skip, confirmed);
     if ('error' in result) {
       setError(result.error);
       return;

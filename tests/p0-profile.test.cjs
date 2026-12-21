@@ -93,6 +93,11 @@ test('估算开始、暂停和始终不可用时不填零，不自定估算条�
   assert.deepEqual(skipped.nutrition.rows, []);
   assert.match(skipped.nutrition.reason, /健康限制/);
   assert.match(skipped.plan.notes.join(), /入门徒手/);
+  const fresh = profileReceipt({ ...state(), demo: true }, state({ skipped: [3] }), date);
+  assert.match(fresh.plan.notes.join(), /健康限制未确认.*入门徒手/);
+  assert.doesNotMatch(fresh.plan.summary, /按个人档案/);
+  assert.match(fresh.nutrition.summary, /暂不估算营养目标，仍可记餐/);
+  assert.match(lost.summary, /待补体重/);
   assert.match(profileReceipt(state(), state({ age: 80 }), date).nutrition.reason, /不适合通用估算/);
 });
 

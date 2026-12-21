@@ -57,9 +57,13 @@ function nutrition(a: Profile | undefined, b: Profile, wasRest: boolean, rest: b
   const old = a ? targetsFor(a, wasRest) : null;
   const current = targetsFor(b, rest);
   const day = (isRest: boolean) => (isRest ? '休息日' : '训练日');
+  const missing = [!b.gender && '性别', !b.age && '年龄', !b.height && '身高', !b.weight && '体重'].filter(
+    Boolean,
+  );
   let summary: string;
   if (!current) {
     summary = old ? '今日起暂停估算营养目标，仍可记餐。' : '暂不估算营养目标，仍可记餐。';
+    if (missing.length && !b.skipped.includes(3)) summary += '待补' + missing.join('、') + '。';
   } else if (!old) {
     summary = (a ? '今日起可估算，' : '今日') + '目标 ' + current.kcal + ' 千卡。';
   } else if (old.kcal !== current.kcal) {
@@ -67,15 +71,15 @@ function nutrition(a: Profile | undefined, b: Profile, wasRest: boolean, rest: b
   } else if (nutrients.some(([k]) => old[k] !== current[k])) {
     summary = '今日仍为 ' + current.kcal + ' 千卡，配比已调整。';
   } else {
-    summary = '今日营养目标不变，仍为 ' + current.kcal + ' 千卡。';
+    summary = '今日目标不变 · ' + current.kcal + ' 千卡';
   }
   const switched = a && wasRest !== rest;
   const basis = switched ? '今天从' + day(wasRest) + '改为' + day(rest) + '。' : '';
   const reason = current
     ? '热量按身体数据、运动目标和每周天数估算，配比参考「' + diets[b.diet] + '」偏好。'
     : b.skipped.includes(3)
-      ? '尚未确认健康限制。'
-      : !b.gender || !b.age || !b.height || !b.weight
+      ? '确认健康限制后才可估算。'
+      : missing.length
         ? '估算还需要性别、年龄、身高和体重。'
         : '当前资料不适合通用估算。';
   const rows = [false, true]
@@ -149,20 +153,21 @@ function plan(a: State | undefined, b: State, date: string, old: Session | undef
   if (current.stopped)
     notes.push(active ? '本次训练已停止，保留已记的 ' + current.done + ' 组。' : current.note);
   if (locked.length) notes.push(locked.join('、') + '部仍受恢复记录限制。');
-  if (b.profile.skipped.includes(3)) {
-    notes.push(next ? '健康限制未确认，暂用入门徒手安排。' : '请先核对健康限制。');
+  const unconfirmed = b.profile.skipped.includes(3);
+  if (unconfirmed) {
+    notes.push(next ? '健康限制未确认，暂用入门徒手安排。' : '健康限制未确认，请先核对。');
   }
   if (paused) notes.push((next ? '部分课程暂停。' : '') + paused);
   const first = changes[0]?.date;
   const noLessons = '接下来 7 天没有可安排的课程。';
-  let summary = a ? '接下来 7 天的课程不变。' : '已按个人档案安排训练。';
+  let summary = a ? '课程不变。' : '可查看训练安排。';
   if (first) {
     const d = localDate(first);
     const when = first === date ? '今天' : `${d.getMonth() + 1}月${d.getDate()}日`;
     summary = '训练安排从' + when + '起调整。';
   } else if (!next) summary = noLessons;
   if (active && !current.stopped) summary = '本次已记 ' + current.done + ' 组，进度保留。' + summary;
-  const reason = b.profile.skipped.includes(3)
+  const reason = unconfirmed
     ? ''
     : b.profile.restrictions.length
       ? '排课时已避开涉及' + b.profile.restrictions.join('、') + '部的动作。'
