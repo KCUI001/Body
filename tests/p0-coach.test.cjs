@@ -210,3 +210,13 @@ test('危险信号优先于医疗、替换与饮食，医疗问题只显示能�
     }
   }
 });
+
+test('身体页教练按趋势日期提供食物依据与餐次，未来只读', () => {
+  const history = answerFor('加餐白米饭', context('身体', previous));
+  assert.match(history.source, /2026-12-11/);
+  assert.equal(history.action.kind, 'portion');
+  assert.equal(history.action.meal, '加餐');
+  const preview = answerFor('加餐白米饭', context('身体', future));
+  assert.notEqual(preview.action?.kind, 'portion');
+  assert.match(preview.text, /只能查看/);
+});

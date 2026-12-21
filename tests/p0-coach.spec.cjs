@@ -42,9 +42,7 @@ test('教练按本地日期补记加餐，取消不写，连点只写一次，�
   await tap(panel(p), '记入加餐 · 确认份量');
   await expect(p.getByLabel('实际份量（克）')).toHaveValue('150');
   await p.getByLabel('关闭', { exact: true }).click();
-  await expect(panel(p)).toHaveCount(0);
-  await open(p);
-  await ask(p, '白米饭');
+  await expect(panel(p)).toContainText('你问：白米饭');
   await expect(panel(p)).toContainText('加餐还没有记录');
   await twice(p, '记入加餐 · 确认份量');
   const grams = p.getByLabel('实际份量（克）');
@@ -159,6 +157,7 @@ test('未来日期只查看，明确指定餐次可覆盖记餐页默认值', as
   await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.getByLabel('下一周').click();
   await open(p);
+  await expect(panel(p)).toContainText('未来日期只读');
   await ask(p, '晚餐白米饭');
   await expect(panel(p)).toContainText('只能查看');
   await expect(panel(p)).not.toContainText('确认份量');
@@ -170,7 +169,7 @@ test('未来日期只查看，明确指定餐次可覆盖记餐页默认值', as
   await ask(p, '早餐记录白米饭');
   await tap(panel(p), '记入早餐 · 确认份量');
   await expect(panel(p)).toHaveCSS('opacity', '1');
-  await expect(p.getByText('记录早餐', { exact: true })).toBeVisible();
+  await expect(panel(p)).toContainText('2026-12-12 · 早餐');
   await expect(panel(p)).toContainText('早餐已有 4 项');
   await expect(panel(p).getByRole('button', { name: '追加到早餐' })).toBeVisible();
 });
@@ -207,4 +206,20 @@ test('个人档案里的忌口不直接采纳，缺资料不估目标，暂停�
   await p.getByRole('tab', { name: '我的' }).click();
   await p.getByLabel('使用本机健康档案').click();
   await expect(p.getByLabel('问教练', { exact: true })).toHaveCount(0);
+});
+
+test('今日页选昨日后取消份量核对，原问题和日期仍在', async ({ page: p }) => {
+  await p.getByLabel(/^12月11日/).click();
+  await open(p);
+  await expect(panel(p)).toContainText('示例 · 12月11日');
+  await ask(p, '加餐白米饭');
+  await tap(panel(p), '记入加餐 · 确认份量');
+  await expect(panel(p)).toContainText('2026-12-11 · 加餐');
+  await p.getByLabel('关闭', { exact: true }).click();
+  await expect(panel(p)).toContainText('你问：加餐白米饭');
+  await ask(p, '加餐记了什么？');
+  await expect(panel(p)).toContainText('加餐还没有记录');
+  await p.getByLabel('关闭教练').click();
+  await expect(p.getByRole('tab', { name: '今日', selected: true })).toBeVisible();
+  await expect(p.getByLabel(/^12月11日/)).toHaveAttribute('aria-selected', 'true');
 });
