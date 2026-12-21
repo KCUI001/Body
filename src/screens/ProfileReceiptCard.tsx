@@ -16,36 +16,34 @@ export default function ProfileReceiptCard({
 }) {
   const [expanded, expand] = useState(false);
   return (
-    <Card style={{ padding: 16, paddingVertical: 8, gap: 4 }}>
+    <Card style={{ paddingHorizontal: 12, paddingVertical: 4, gap: 2 }}>
       <View style={between}>
-        <Title style={{ flex: 1, fontSize: 17 }}>{unsaved ? '档案仅在本次生效' : '档案已更新'}</Title>
+        <Tap
+          style={[row, { flex: 1, gap: 6 }]}
+          accessibilityLabel={expanded ? '收起详情' : '查看目标和课程详情'}
+          accessibilityState={{ expanded }}
+          onPress={() => expand(!expanded)}
+        >
+          <Title style={{ flexShrink: 1, fontSize: 17 }}>{unsaved ? '档案仅在本次生效' : '档案已更新'}</Title>
+          <ChevronDown
+            size={18}
+            color={C.blue}
+            style={{ transform: [{ rotate: expanded ? '180deg' : '0deg' }] }}
+          />
+        </Tap>
         <Tap accessibilityLabel="关闭档案回执" onPress={close} style={s.close}>
           <X size={19} color={C.muted} />
         </Tap>
       </View>
-      <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+      <View accessibilityLiveRegion="polite" style={{ gap: 2, paddingBottom: 4 }}>
         {plan.notes.map((note) => (
           <Hint key={note} style={{ color: C.red }}>
             {note}
           </Hint>
         ))}
-        <Hint style={s.copy}>{nutrition.summary}</Hint>
-        <Hint style={s.copy}>{plan.summary}</Hint>
+        <Hint style={s.summary}>{nutrition.summary}</Hint>
+        <Hint style={s.summary}>{plan.summary}</Hint>
       </View>
-      <Tap
-        style={[row, { minHeight: 48, gap: 6 }]}
-        accessibilityState={{ expanded }}
-        onPress={() => expand(!expanded)}
-      >
-        <Text style={{ color: C.blue, fontWeight: '600', flexShrink: 1, fontSize: 15 }}>
-          {expanded ? '收起详情' : '查看目标和课程详情'}
-        </Text>
-        <ChevronDown
-          size={18}
-          color={C.blue}
-          style={{ transform: [{ rotate: expanded ? '180deg' : '0deg' }] }}
-        />
-      </Tap>
       {expanded && (
         <View style={{ gap: 16, paddingBottom: 12 }}>
           {!!edits.length && <Hint>本次修改　{edits.join('，')}</Hint>}
@@ -85,9 +83,10 @@ export default function ProfileReceiptCard({
 }
 
 const s = StyleSheet.create({
-  close: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -6 },
   section: { borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, gap: 10 },
   title: { fontSize: 16, color: C.ink, fontWeight: '700' },
   copy: { color: C.ink },
+  summary: { color: C.ink, fontSize: 14, lineHeight: 19 },
   strong: { color: C.ink, fontWeight: '700' },
 });

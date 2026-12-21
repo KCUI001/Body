@@ -178,10 +178,15 @@ export function TabHost({
   children: (tabs: ReturnType<typeof useTabs>) => React.ReactNode;
 }) {
   const tabs = useTabs(initialNotice, dismissReceipt);
-  return <TrainingResume.Provider value={tabs.trainingResume}>{children(tabs)}</TrainingResume.Provider>;
+  return (
+    <OpenTab.Provider value={tabs.open}>
+      <TrainingResume.Provider value={tabs.trainingResume}>{children(tabs)}</TrainingResume.Provider>
+    </OpenTab.Provider>
+  );
 }
 
 export type Tabs = ReturnType<typeof useTabs>;
+export const OpenTab = React.createContext<Tabs['open'] | null>(null);
 export const TabActive = React.createContext(true);
 export const TrainingResume = React.createContext(0);
 

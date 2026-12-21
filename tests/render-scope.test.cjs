@@ -21,6 +21,7 @@ test('calendar shares seven sessions with the selected day and invalidates only 
   const slots = [];
   let cursor;
   const react = {
+    Fragment: Symbol('Fragment'),
     useContext: () => ({}),
     memo: (component) => component,
     createElement: (type, props, ...children) => ({ type, props, children }),
@@ -62,8 +63,9 @@ test('calendar shares seven sessions with the selected day and invalidates only 
   function render(date) {
     cursor = 0;
     const { children } = screen.default({ date, currentDay: monday });
-    const props = (name) => children.find((child) => child.type.name === name).props;
-    const calendar = children.find((child) => child.type.name === 'Week');
+    const sections = children.flatMap((node) => (node.type === react.Fragment ? node.children : node));
+    const find = (name) => sections.find((child) => child?.type?.name === name);
+    const calendar = find('Week');
     const { week } = calendar.props;
     const tree = calendar.type(calendar.props);
     const cells = tree.children
@@ -75,8 +77,9 @@ test('calendar shares seven sessions with the selected day and invalidates only 
       [date],
     );
     const selected = week.days.find((day) => day.date === date);
-    assert.equal(props('Training').session, selected.session);
-    assert.equal(props('Nutrition').rest, selected.rest);
+    assert.equal(find('Training').props.session, selected.session);
+    assert.equal(find('Nutrition').props.rest, selected.rest);
+    if (date <= monday) assert.equal(find('MealShortcut').props.rest, selected.rest);
     return week;
   }
   const first = render(monday);

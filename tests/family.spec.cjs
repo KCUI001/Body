@@ -204,7 +204,7 @@ test('保存失败不能丢弃当前记录换人，重试后快速切换只切�
   await failNextWrite(p);
   await click(p, '切换到小宁');
   await expect(p.getByRole('alert')).toContainText('当前仍在使用「阿岚」');
-  await expect(button(p, '当前档案，阿岚')).toHaveAttribute('aria-selected', 'true');
+  await expect(button(p, '当前档案，阿岚，管理')).toHaveAttribute('aria-selected', 'true');
   await button(p, '切换到小宁').evaluate((el) => {
     el.click();
     el.click();

@@ -115,7 +115,7 @@ test('头像保存、改档、导出与切换后重开，同名尾号保留，�
   expect(await suffix.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(tail.x + tail.width).toBeLessThan((await button(p, '问教练').boundingBox()).x);
   await trigger(p).press('Enter');
-  await expect(button(p, '当前档案，' + name + ' · 2')).toBeFocused();
+  await expect(button(p, '当前档案，' + name + ' · 2，管理')).toBeFocused();
   await p.keyboard.press('Tab');
   await expect(button(p, '添加家人')).toBeFocused();
   await p.keyboard.press('ArrowDown');
@@ -208,7 +208,7 @@ test('另一标签暂停乙，未收到通知的旧页切甲被拒并提示刷�
   await expect(panel(stale).getByRole('alert')).toHaveText(
     '未能打开档案。当前仍在使用「乙」。若其他窗口更改过档案，请确认已保存并刷新后重试。',
   );
-  await expect(button(stale, '当前档案，乙')).toHaveAttribute('aria-selected', 'true');
+  await expect(button(stale, '当前档案，乙，管理')).toHaveAttribute('aria-selected', 'true');
   await stale.reload();
   await expect(stale.getByText('已暂停使用健康档案')).toBeVisible();
   await trigger(stale).click();

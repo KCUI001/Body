@@ -14,7 +14,8 @@ test.beforeEach(async ({ page }) => {
 test('窄屏首屏显示课程和热量，首页与饮食页的三餐及练休目标一致', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await expect(text(page, '全身力量训练')).toBeInViewport();
-  await expect(text(page, '目标 2,060 千卡')).toBeInViewport();
+  await expect(text(page, '已摄入 1,136 千卡 · 还可摄入 924 千卡')).toBeInViewport({ ratio: 1 });
+  await expect(text(page, '目标 2,060 千卡')).toBeVisible();
   await expect(text(page, '78.7 克')).toBeVisible();
   const meals = { 早餐: '470 / 618', 午餐: '666 / 824', 晚餐: '0 / 618' };
   for (const [name, amount] of Object.entries(meals)) {
@@ -108,13 +109,14 @@ test('未来休息日仅预览，离线跨午夜关闭旧餐次并按本地日�
 for (const width of [320, 390]) {
   test(`${width} • 首页快捷入口可记体重和选餐，训练主操作在窄屏首屏内`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
-    for (const name of ['记体重', '记餐', '开始训练'])
-      await expect(text(page, name)).toBeInViewport({ ratio: 1 });
+    const action = (name) => page.getByRole('button', { name, exact: true });
+    for (const name of ['记晚餐', '开始训练']) await expect(action(name)).toBeInViewport({ ratio: 1 });
+    await expect(action('晚餐')).toHaveAttribute('aria-selected', 'true');
     await text(page, '记体重').click();
     await expect(text(page, '记录身体数据')).toBeVisible();
     await page.getByLabel('关闭', { exact: true }).click();
-    await text(page, '记餐').click();
-    await text(page, '加餐').click();
+    await action('加餐').click();
+    await action('记加餐').click();
     await expect(page.getByLabel('搜索食物')).toBeVisible();
     await tab(page, '今日');
     await text(page, '开始训练').click();

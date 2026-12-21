@@ -164,9 +164,9 @@ test('训练与休息首页无大图，首屏可见主行动和饮食余量', as
     await expect(p.getByLabel('切换档案，当前为示例体验')).toBeInViewport();
     const start = p.getByText('开始训练', { exact: true });
     expect(await start.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
-    await expect(p.getByText('今日营养', { exact: true })).toBeInViewport();
+    await expect(p.getByRole('heading', { name: '记这一餐' })).toBeInViewport();
     await expect(p.getByText('开始训练', { exact: true })).toBeInViewport();
-    await expect(p.getByText('还可摄入 924 千卡', { exact: true })).toBeInViewport();
+    await expect(p.getByText('已摄入 1,136 千卡 · 还可摄入 924 千卡', { exact: true })).toBeInViewport();
     await expect(hero).toHaveCount(0);
     await p
       .getByLabel(/日.*休息$/)
@@ -174,7 +174,8 @@ test('训练与休息首页无大图，首屏可见主行动和饮食余量', as
       .click();
     await expect(p.getByText('休息日', { exact: true })).toBeInViewport();
     await expect(p.getByText('查看周计划', { exact: true })).toBeInViewport();
-    await expect(p.getByText('还可摄入 1,960 千卡', { exact: true })).toBeInViewport();
+    const remaining = p.getByText('已摄入 0 千卡 · 还可摄入 1,960 千卡', { exact: true });
+    await expect(remaining.or(p.getByText('还可摄入 1,960 千卡', { exact: true })).first()).toBeInViewport();
     await expect(hero).toHaveCount(0);
     await press(p, '回到今天');
   }

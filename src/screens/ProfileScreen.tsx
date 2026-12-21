@@ -18,7 +18,7 @@ import { avatarIds } from '../types';
 import { headFor, memberPrefix, firstId } from '../store/local';
 import { useBody } from '../store/body';
 import { TabActive } from '../navigation/TabHost';
-import { useMemberLabel } from '../navigation/MemberPicker';
+import { MemberPicker, useMemberLabel } from '../navigation/MemberPicker';
 import {
   calculateBMI,
   activity,
@@ -420,6 +420,9 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
   const rest = targetsFor(p, true);
   return (
     <View style={{ gap: 17 }}>
+      <Card>
+        <MemberPicker setup={setup} profile />
+      </Card>
       {!paused && (
         <Card>
           <Tap
@@ -439,6 +442,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
             </View>
           </Tap>
           {!demo && <IdentityEntry />}
+          {!demo && <DeleteData key="member" member={member} />}
           <View style={{ gap: 6 }}>
             <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
               <Text style={{ fontSize: 16, color: C.ink }}>{goals[p.goal]}</Text>
@@ -578,7 +582,9 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               </View>
             </Tap>
             {error && <Hint style={{ color: C.red }}>无法导出，请检查设备的存储和分享功能。</Hint>}
-            {(!demo || storedDraft) && <DeleteData key={demo ? 'draft' : 'member'} member={member} />}
+            {(paused || (demo && storedDraft)) && (
+              <DeleteData key={demo ? 'draft' : 'member'} member={member} />
+            )}
           </>
         )}
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}

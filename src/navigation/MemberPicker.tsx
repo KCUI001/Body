@@ -12,12 +12,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Check, Plus, UserRound } from 'lucide-react-native';
+import { ChevronRight, Plus, UserRound } from 'lucide-react-native';
 import { Avatar, resolveAvatarId } from '../components/Avatars';
 import { EASE_OUT, Motion, nativeDriver } from '../components/Motion';
 import { useBody } from '../store/body';
 import { memberRole, type Member } from '../store/family';
-import { C, row } from '../ui';
+import { between, C, row } from '../ui';
+import { OpenTab } from './TabHost';
 
 // Names are optional and need not be unique. Always use the member ID for operations.
 function labels(members: Member[]) {
@@ -99,7 +100,7 @@ function MemberTrigger({
   );
 }
 
-export function MemberPicker({ setup }: { setup: () => void }) {
+export function MemberPicker({ setup, profile = false }: { setup: () => void; profile?: boolean }) {
   const members = useBody((s) => s.members);
   const activeId = useBody((s) => s.activeId);
   const list = labels(members);
@@ -108,33 +109,44 @@ export function MemberPicker({ setup }: { setup: () => void }) {
   const anchor = useRef<View>(null);
   const { active } = React.useContext(Motion);
   const session = useBody((s) => s.sessionKey);
+  const openTab = React.useContext(OpenTab);
   useEffect(() => {
-    if (!session || Platform.OS !== 'web') return;
+    if (profile || !session || Platform.OS !== 'web') return;
     const frame = requestAnimationFrame(() => {
       if (document.activeElement === document.body) anchor.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [session]);
+  }, [profile, session]);
   const close = useCallback(() => {
     setOpen(false);
     if (Platform.OS === 'web') requestAnimationFrame(() => anchor.current?.focus());
   }, []);
+  const show = () => {
+    Keyboard.dismiss();
+    setOpen(true);
+  };
   return (
     <>
-      <MemberTrigger
-        anchor={anchor}
-        current={current}
-        open={open}
-        show={() => {
-          Keyboard.dismiss();
-          setOpen(true);
-        }}
-      />
+      {profile ? (
+        <Pressable
+          ref={anchor}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          onPress={show}
+          style={[between, { minHeight: 44, gap: 8 }]}
+        >
+          <Text style={s.name}>家人管理</Text>
+          <ChevronRight color={C.blue} size={20} />
+        </Pressable>
+      ) : (
+        <MemberTrigger anchor={anchor} current={current} open={open} show={show} />
+      )}
       {open && (
         <AnchoredPopover anchor={anchor} close={close}>
           {(dismiss, closing) => (
             <MemberList
               list={list}
+              manage={() => openTab?.('我的')}
               setup={() => {
                 active.current = anchor;
                 try {
@@ -339,11 +351,13 @@ function AnchoredPopover({
 
 function MemberList({
   list,
+  manage,
   setup,
   dismiss,
   closing,
 }: {
   list: Item[];
+  manage: () => void;
   setup: () => void;
   dismiss: Dismiss;
   closing: React.MutableRefObject<boolean>;
@@ -352,6 +366,7 @@ function MemberList({
   const switching = useBody((s) => s.switching);
   const demo = useBody((s) => s.demo);
   const hasDraft = useBody((s) => !!s.draft);
+  const paused = useBody((s) => s.paused);
   const unsaved = useBody((s) => s.unsaved);
   const [error, setError] = useState(false);
   const scroll = useRef<ScrollView>(null);
@@ -360,7 +375,7 @@ function MemberList({
   async function select(id?: string) {
     const state = useBody.getState();
     if (closing.current || state.switching || state.activeId !== activeId) return;
-    if (id === activeId) return dismiss();
+    if (id && id === activeId) return dismiss(manage);
     if (state.unsaved) return;
     if (demo) return dismiss(setup);
     setError(false);
@@ -383,13 +398,16 @@ function MemberList({
               '后重试。'}
         </Text>
       )}
+      {paused && (
+        <Text style={s.explanation}>当前档案已暂停。可在「我的」隐私设置重新启用，或切换家人。</Text>
+      )}
       {list.map((member) => {
         const current = member.id === activeId;
         return (
           <Pressable
             key={member.id}
             accessibilityRole="button"
-            accessibilityLabel={(current ? '当前档案，' : '切换到') + member.label}
+            accessibilityLabel={current ? '当前档案，' + member.label + '，管理' : '切换到' + member.label}
             aria-selected={current}
             accessibilityState={{ selected: current }}
             disabled={switching || (unsaved && !current)}
@@ -406,7 +424,7 @@ function MemberList({
                 </View>
               )}
             </View>
-            {current && <Check color="white" size={21} />}
+            <Text style={s.entryAction}>{current ? '管理' : '切换'}</Text>
           </Pressable>
         );
       })}
@@ -422,7 +440,7 @@ function MemberList({
         </View>
         <Text style={{ color: 'white', fontSize: 17, flex: 1 }}>{add}</Text>
       </Pressable>
-      <Text style={{ fontSize: 14, color: '#C0C6D0', paddingVertical: 13 }}>
+      <Text style={s.explanation}>
         {demo
           ? '先建立自己的档案，再添加家人。示例记录不会带入。'
           : '每个人的记录分开保存。使用这台设备的人都能切换查看，请先征得家人同意。'}
@@ -433,6 +451,8 @@ function MemberList({
 
 const s = StyleSheet.create({
   name: { fontSize: 19, fontWeight: '700', color: C.ink },
+  entryAction: { color: '#70E6D4', fontSize: 15, fontWeight: '600', flexShrink: 0 },
+  explanation: { fontSize: 14, color: '#C0C6D0', paddingVertical: 13 },
   memberName: {
     color: 'white',
     fontSize: 17,
