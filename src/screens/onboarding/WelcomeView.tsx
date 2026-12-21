@@ -52,12 +52,12 @@ export default function WelcomeView({ start, preview, draftStep, legacy, unsaved
           >
             Body 波弟
           </Text>
-          <Hint style={{ fontSize: 18, lineHeight: 28, textAlign: 'center', marginBottom: 28 }}>
+          <Hint style={{ fontSize: 18, lineHeight: 28, textAlign: 'center', marginBottom: 12 }}>
             {legacy
-              ? '找到旧版档案，点「继续填写」可核对并沿用。'
+              ? '可核对并沿用旧版档案。'
               : draftStep !== undefined
-                ? '上次填到「' + steps[draftStep] + '」，从这里接着来。'
-                : '今天练什么，吃什么？'}
+                ? '上次填到「' + steps[draftStep] + '」。'
+                : '安排训练，记录饮食。'}
           </Hint>
           {unsaved && <Hint style={{ color: C.red }}>草稿未写入，请检查本机存储空间。</Hint>}
           <Button

@@ -64,9 +64,17 @@ test('场地随草稿恢复，选择健身房不改徒手，首建不比较示�
   await tap(p, '示例 · 建档');
   await tap(p, '同意并继续');
   await next(p, 2);
+  await expect(button(p, '更多设置')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button(p, '健身房')).toHaveCount(0);
+  await tap(p, '更多设置');
+  await expect(button(p, '更多设置')).toHaveAttribute('aria-expanded', 'true');
+  for (const venue of ['居家', '户外', '健身房', '不固定', '不填写']) {
+    await expect(button(p, venue)).toBeVisible();
+  }
   await tap(p, '健身房');
   await p.reload();
   await tap(p, '继续填写');
+  await tap(p, '更多设置 · 健身房');
   await expect(button(p, '健身房')).toHaveAttribute('aria-selected', 'true');
   await expect(button(p, '徒手')).toHaveAttribute('aria-selected', 'true');
   await next(p, 2);
@@ -84,6 +92,7 @@ test('场地随草稿恢复，选择健身房不改徒手，首建不比较示�
   expect(saved.training.logs).toEqual({});
   await tap(p, '编辑档案');
   await next(p, 2);
+  await tap(p, '更多设置 · 健身房');
   await tap(p, '不填写');
   await next(p, 2);
   await tap(p, '保存档案');
@@ -101,6 +110,7 @@ test('旧档同热量换饮食，窄屏展开可核对三大营养素，回执�
   await mine(p);
   await tap(p, '编辑档案');
   await next(p, 2);
+  await tap(p, '更多设置');
   await expect(button(p, '不填写')).toHaveAttribute('aria-selected', 'true');
   await next(p, 2);
   await tap(p, '高蛋白');
@@ -123,6 +133,26 @@ test('旧档同热量换饮食，窄屏展开可核对三大营养素，回执�
   expect((await load(p)).data.profile.diet).toBe('high-protein');
   await expect(button(p, '查看目标和课程详情')).toHaveCount(0);
 });
+
+for (const action of ['下一步', '跳过这一步']) {
+  test('已跳过的健康限制改肩后续填，' + action + '保留对应确认状态', async ({ page: p }) => {
+    await openV2(p, { profile: { ...profile, skipped: [1, 2, 3, 4] } });
+    await mine(p);
+    await tap(p, '编辑档案');
+    await next(p, 3);
+    await tap(p, '肩');
+    await tap(p, '返回');
+    await p.reload();
+    await mine(p);
+    await tap(p, '继续填写档案');
+    await expect(button(p, '肩')).toHaveAttribute('aria-selected', 'true');
+    await tap(p, action);
+    await tap(p, '保存档案');
+    const skipped = action === '下一步' ? [1, 2, 4] : [1, 2, 3, 4];
+    expect((await load(p)).data.profile).toMatchObject({ restrictions: ['肩'], skipped });
+    await expect(p.getByText(/健康限制未确认/)).toHaveCount(action === '下一步' ? 0 : 1);
+  });
+}
 
 test('跟练已记一组再加膝部限制，本次留档，下次依真实日期和动作生效', async ({ page: p }) => {
   await openV2(p);
