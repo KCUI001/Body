@@ -12,7 +12,7 @@ async function legacyWelcome(page) {
   await expect(page.getByText('开始建档', { exact: true })).toBeVisible();
   await page.evaluate((data) => Object.assign(localStorage, data), original);
   await page.reload();
-  await expect(page.getByText(/找到旧版档案/)).toBeVisible();
+  await expect(page.getByText('可核对并沿用旧版档案。')).toBeVisible();
 }
 
 test('A1 • 仅有未核旧档时，示例页可继续核对，没有独立草稿可删', async ({ page }) => {
@@ -50,7 +50,7 @@ test('A1 • 取消不改原件与草稿，只删已存草稿后立即和重启�
   await press(page, '确认永久删除');
   await expect(page.getByText('先看示例')).toBeVisible();
   expect(await stored(page)).toEqual(original);
-  await expect(page.getByText(/找到旧版档案/)).toBeVisible();
+  await expect(page.getByText('可核对并沿用旧版档案。')).toBeVisible();
   await press(page, '继续填写');
   await expect(page.getByText('核对旧版档案')).toBeVisible();
   await page.reload();

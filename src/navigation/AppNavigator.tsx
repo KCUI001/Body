@@ -69,6 +69,7 @@ function Nav({ tab, pick, side }: { tab: Tab; pick: (t: Tab) => void; side: bool
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             accessibilityLabel={name}
+            feedback={on ? 'none' : 'scale'}
             key={name}
             onPress={() => pick(name)}
             style={

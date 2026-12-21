@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { TabActive, TrainingResume } from '../navigation/TabHost';
-import { AppState, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppState, Keyboard, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ShieldAlert, Timer } from 'lucide-react-native';
 import { areas, updateRecovery } from '../metrics/model';
 import { useBody } from '../store/body';
@@ -29,9 +29,9 @@ type Props = { date: string; onWeek: () => void; onHistory: () => void; onNext: 
 type SetInput = { reps: string; kg: string };
 
 function target(x: Exercise) {
-  if (x.unit === '次' || x.reps < 60) return x.reps + ' ' + x.unit;
+  if (x.unit === '次' || x.reps < 60) return x.reps + '\u00a0' + x.unit;
   const seconds = x.reps % 60;
-  return Math.floor(x.reps / 60) + (seconds ? ` 分 ${seconds} 秒` : ' 分钟');
+  return Math.floor(x.reps / 60) + (seconds ? `\u00a0分 ${seconds}\u00a0秒` : '\u00a0分钟');
 }
 
 export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props) {
@@ -61,7 +61,10 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
     if (date !== today()) return onWeek();
     if (training === useBody.getState().training && next !== training) patch({ training: next });
   };
-  const pain = () => patch({ training: stopTraining(profile, training, date) });
+  const pain = () => {
+    Keyboard.dismiss();
+    patch({ training: stopTraining(profile, training, date) });
+  };
   if (blocked) return null;
   if (!preview && log?.status === 'pain') return <PainForm date={date} />;
 
@@ -159,9 +162,9 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
               <Text style={s.blue}>
                 第 {current.index + 1} / {current.exercise.sets} 组
               </Text>
-              <Hint>
+              <Text style={s.copy} accessibilityLiveRegion="polite">
                 全课已做 {session.done} / {session.total} 组
-              </Hint>
+              </Text>
             </View>
             <View style={[row, { gap: 4 }]}>
               {session.exercises.map((x) => {
@@ -341,7 +344,7 @@ function SetEditor({
       )}
       {!resting && (
         <>
-          <View style={[row, { gap: 12 }]}>
+          <View style={[row, { flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 }]}>
             <View style={s.field}>
               <Hint>{x.unit === '次' ? '实际次数' : '实际秒数'}</Hint>
               <TextInput
@@ -368,16 +371,21 @@ function SetEditor({
             )}
           </View>
           {invalidReps ? (
-            <Text style={s.alert}>请输入 1 到 {max} 之间的整数。</Text>
+            <Text accessibilityRole="alert" style={s.alert}>请输入 1 到 {max} 之间的整数。</Text>
           ) : (
             invalidWeight && (
-              <Text style={s.alert}>负重请填 0 到 500 之间的数，可保留两位小数。徒手填 0。</Text>
+              <Text accessibilityRole="alert" style={s.alert}>
+                负重请填 0 到 500 之间的数，可保留两位小数。徒手填 0。
+              </Text>
             )
           )}
           <Button
             label="完成本组"
             disabled={invalidReps || invalidWeight}
-            onPress={() => onRecord(Number(reps), Number(kg.replace(',', '.')))}
+            onPress={() => {
+              Keyboard.dismiss();
+              onRecord(Number(reps), Number(kg.replace(',', '.')));
+            }}
           />
         </>
       )}
@@ -538,7 +546,7 @@ const s = StyleSheet.create({
   alert: { fontSize: 16, color: C.red, fontWeight: '600' },
   track: { backgroundColor: C.line, borderRadius: 4, overflow: 'hidden' },
   entry: { borderTopWidth: 1, borderColor: C.line, gap: 10, paddingTop: 12 },
-  field: { flex: 1, gap: 6 },
+  field: { flexGrow: 1, flexBasis: 116, minWidth: 0, gap: 6 },
   value: { ...fieldStyle, fontSize: 22, lineHeight: 30 },
   option: {
     flexGrow: 1,

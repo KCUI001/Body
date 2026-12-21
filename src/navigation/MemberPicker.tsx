@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronRight, Plus, UserRound } from 'lucide-react-native';
 import { Avatar, resolveAvatarId } from '../components/Avatars';
+import { useWebDialog } from '../components/Dialog';
 import { EASE_OUT, Motion, nativeDriver } from '../components/Motion';
 import { useBody } from '../store/body';
 import { memberRole, type Member } from '../store/family';
@@ -119,7 +120,6 @@ export function MemberPicker({ setup, profile = false }: { setup: () => void; pr
   }, [profile, session]);
   const close = useCallback(() => {
     setOpen(false);
-    if (Platform.OS === 'web') requestAnimationFrame(() => anchor.current?.focus());
   }, []);
   const show = () => {
     Keyboard.dismiss();
@@ -296,13 +296,15 @@ function AnchoredPopover({
   };
   const from = (value: number, end = 0) =>
     progress.interpolate({ inputRange: [0, 1], outputRange: [value, end] });
+  const requestClose = () => dismiss();
+  useWebDialog(requestClose, anchor);
   return (
     <Modal
       transparent
       statusBarTranslucent
       animationType="none"
       onShow={remeasure}
-      onRequestClose={() => dismiss()}
+      onRequestClose={Platform.OS === 'web' ? undefined : requestClose}
     >
       <Pressable
         accessibilityRole="button"

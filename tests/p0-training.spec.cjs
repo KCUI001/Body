@@ -81,17 +81,17 @@ test('连点只记一组，退出和重载均续记下一组，跨周调整接�
   await endEarly(page);
   await see(page, /下次训练\s*2027年1月2日/);
   await see(page, '全身力量训练');
-  await see(page, /力量每组\s*8 次 → 6 次/);
+  await see(page, /力量每组\s*8\s次 → 6\s次/);
   await expect(page.getByText('撤销调整')).toBeInViewport();
   await tap(page, '接受调整并查看下次训练');
   await expect(page.getByText('2 组 × 6 次')).toHaveCount(5);
   await absent(page, '完成本组');
   await page.reload();
   await tap(page, '查看记录');
-  await see(page, /力量每组\s*8 次 → 6 次/);
+  await see(page, /力量每组\s*8\s次 → 6\s次/);
   await tap(page, '撤销调整');
   await see(page, /已撤销/);
-  await see(page, /力量每组\s*8 次$/);
+  await see(page, /力量每组\s*8\s次$/);
   await absent(page, '撤销调整');
   await tap(page, '查看下次训练');
   await expect(page.getByText('2 组 × 8 次')).toHaveCount(5);
@@ -198,7 +198,7 @@ async function completeEasySessions(page) {
   await page.clock.setSystemTime(new Date('2026-12-21T12:00:00+08:00'));
   await page.reload();
   await complete();
-  await see(page, /力量每组\s*8 次 → 9 次/);
+  await see(page, /力量每组\s*8\s次 → 9\s次/);
 }
 
 async function changeRestriction(page, area) {
@@ -241,7 +241,7 @@ test('首页显示实际加量目标，改档仍有课时按新计划，回看�
   await see(page, /下次按最新计划安排/);
   await absent(page, stale);
   await tap(page, '查看记录');
-  await see(page, /力量每组\s*8 次$/);
+  await see(page, /力量每组\s*8\s次$/);
   await absent(page, /撤销调整|接受调整/);
   await page.clock.setSystemTime(new Date('2026-12-22T12:00:00+08:00'));
   await page.reload();

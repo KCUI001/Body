@@ -5,7 +5,6 @@ import {
   TextInput,
   View,
   Text,
-  Switch,
   Linking,
   Platform,
   Pressable,
@@ -418,6 +417,13 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
   const editLabel = hasDraft ? '继续填写档案' : demo ? '建立我的档案' : '编辑档案';
   const targets = targetsFor(p, false);
   const rest = targetsFor(p, true);
+  const usageDisabled = !!privacyStatus && privacyStatus !== 'resume-incomplete';
+  const usageBusy = privacyStatus === 'pausing' || privacyStatus === 'resuming';
+  function toggleUsage() {
+    const current = useBody.getState();
+    if (!usageDisabled && current.paused === paused && current.privacyStatus === privacyStatus)
+      patch({ paused: !paused });
+  }
   return (
     <View style={{ gap: 17 }}>
       <Card>
@@ -533,30 +539,54 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
         <Hint>档案仅存本机，未单独加密，共用者可切换查看。清除应用或浏览器数据会删除所有成员的记录。</Hint>
         {!demo && (
           <View style={{ gap: 6 }}>
-            <View style={[between, { gap: 10 }]}>
+            <Tap
+              accessibilityRole="switch"
+              accessibilityLabel="使用本机健康档案"
+              accessibilityState={{ checked: !paused, busy: usageBusy }}
+              disabled={usageDisabled}
+              feedback="opacity"
+              onPress={toggleUsage}
+              {...(Platform.OS === 'web' && {
+                // React Native Web handles Enter for this role, and Space for buttons only.
+                onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+                  if (event.key !== ' ') return;
+                  event.preventDefault();
+                  if (!event.repeat) toggleUsage();
+                },
+              })}
+              style={[between, { gap: 10, paddingVertical: 6 }]}
+            >
               <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>使用本机健康档案</Text>
-              <Switch
-                accessibilityLabel="使用本机健康档案"
-                disabled={!!privacyStatus && privacyStatus !== 'resume-incomplete'}
-                trackColor={{ true: C.blue }}
-                value={!paused}
-                onValueChange={(v) => patch({ paused: !v })}
-              />
+              <View
+                style={{
+                  width: 44,
+                  height: 26,
+                  paddingHorizontal: 3,
+                  borderRadius: 13,
+                  justifyContent: 'center',
+                  alignItems: paused ? 'flex-start' : 'flex-end',
+                  backgroundColor: paused ? C.muted : C.blue,
+                }}
+              >
+                <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: C.surface }} />
+              </View>
+            </Tap>
+            <View accessibilityLiveRegion="polite">
+              <Hint style={privacyStatus ? { color: C.ink } : undefined}>
+                {privacyStatus
+                  ? {
+                      'pause-failed': '本页已暂停。本机暂停设置未确认，请重试保存。',
+                      'resume-failed': '重新启用未确认，档案仍已暂停。请重试保存。',
+                      pausing: '本页的计划、记录和教练已暂停。暂停设置尚未保存到本机。',
+                      resuming: '正在确认重新启用，确认前仍保持暂停。',
+                      'resume-incomplete': '上次启用未确认，档案仍已暂停。如需使用，请重新打开开关。',
+                      unverified: '无法核实上次启用，本页仍保持暂停。请重试核验。',
+                    }[privacyStatus]
+                  : paused
+                    ? '计划、记录和教练已暂停。原数据保留，仍可导出或删除。'
+                    : '关闭后暂停计划、记录和教练，保留本机数据。'}
+              </Hint>
             </View>
-            <Hint>
-              {privacyStatus
-                ? {
-                    'pause-failed': '本页已暂停。本机暂停设置未确认，请重试保存。',
-                    'resume-failed': '重新启用未确认，档案仍已暂停。请重试保存。',
-                    pausing: '本页的计划、记录和教练已暂停。暂停设置尚未保存到本机。',
-                    resuming: '正在确认重新启用，确认前仍保持暂停。',
-                    'resume-incomplete': '上次启用未确认，档案仍已暂停。如需使用，请重新打开开关。',
-                    unverified: '无法核实上次启用，本页仍保持暂停。请重试核验。',
-                  }[privacyStatus]
-                : paused
-                  ? '计划、记录和教练已暂停。原数据保留，仍可导出或删除。'
-                  : '关闭后暂停计划、记录和教练，保留本机数据。'}
-            </Hint>
           </View>
         )}
         <SystemAccess />

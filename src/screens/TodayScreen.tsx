@@ -147,10 +147,10 @@ function MealShortcut({ date, currentDay, eat, rest }: Day & Pick<Props, 'eat'> 
         {date === currentDay ? '记这一餐' : '补记这一餐'}
       </Text>
       <Text style={s.detail}>
-        已摄入 {format(eaten)} 千卡
+        已摄入 {format(eaten)}{'\u00a0'}千卡
         {remaining === null
           ? ' · 暂无营养目标'
-          : ' · ' + (remaining < 0 ? '超出 ' : '还可摄入 ') + format(Math.abs(remaining)) + ' 千卡'}
+          : ' · ' + (remaining < 0 ? '超出 ' : '还可摄入 ') + format(Math.abs(remaining)) + '\u00a0千卡'}
       </Text>
       <View style={[row, { flexWrap: 'wrap', gap: 4 }]}>
         {meals.map((option) => (
@@ -251,7 +251,7 @@ const Nutrition = React.memo(function Nutrition({
               ]}
             >
               {Math.abs(remaining).toLocaleString('en-US')}
-            </Text>{' '}
+            </Text>{'\u00a0'}
             千卡
           </Text>
         ) : (
@@ -260,11 +260,11 @@ const Nutrition = React.memo(function Nutrition({
         {target && <Progress fraction={eaten.kcal / target.kcal} color={C.blue} />}
         <View style={[between, s.wrap]}>
           <Text style={s.unit}>
-            已摄入 <Text style={[figures, s.num]}>{eaten.kcal.toLocaleString('en-US')}</Text> 千卡
+            已摄入 <Text style={[figures, s.num]}>{eaten.kcal.toLocaleString('en-US')}</Text>{'\u00a0'}千卡
           </Text>
           {target && (
             <Text style={s.unit}>
-              目标 <Text style={[figures, s.num]}>{target.kcal.toLocaleString('en-US')}</Text> 千卡
+              目标 <Text style={[figures, s.num]}>{target.kcal.toLocaleString('en-US')}</Text>{'\u00a0'}千卡
             </Text>
           )}
         </View>

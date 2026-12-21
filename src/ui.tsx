@@ -12,7 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { EASE_OUT, Motion, nativeDriver } from './components/Motion';
-import { ChevronRight } from 'lucide-react-native';
+import { ChevronRight, TriangleAlert } from 'lucide-react-native';
 
 export const C = {
   mint: '#12947F',
@@ -116,6 +116,7 @@ export function Tap({
   onPress,
   onPressIn,
   onPressOut,
+  onBlur,
   ...props
 }: Omit<PressableProps, 'style' | 'children'> & {
   feedback?: 'scale' | 'opacity' | 'none';
@@ -168,6 +169,10 @@ export function Tap({
         animatePress(0, 140);
         onPressOut?.(event);
       }}
+      onBlur={(event) => {
+        press.setValue(0);
+        onBlur?.(event);
+      }}
       onPress={
         onPress &&
         ((event) => {
@@ -209,9 +214,24 @@ export function Button({
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  const danger = variant === 'danger';
+  const text = (
+    <Text
+      style={{
+        color: variant === 'soft' ? C.blue : 'white',
+        fontSize: 16,
+        fontWeight: '700',
+        textAlign: 'center',
+        flexShrink: 1,
+      }}
+    >
+      {label}
+    </Text>
+  );
   return (
     <Tap
-      feedback={variant === 'danger' ? 'opacity' : 'scale'}
+      feedback={danger ? 'opacity' : 'scale'}
+      accessibilityLabel={danger ? label : undefined}
       disabled={disabled}
       onPress={onPress}
       style={[
@@ -227,9 +247,12 @@ export function Button({
         style,
       ]}
     >
-      <Text style={{ color: variant === 'soft' ? C.blue : 'white', fontSize: 16, fontWeight: '700' }}>
-        {label}
-      </Text>
+      {danger ? (
+        <View style={[row, { gap: 8, maxWidth: '100%', justifyContent: 'center' }]}>
+          <TriangleAlert color="white" size={18} />
+          {text}
+        </View>
+      ) : text}
     </Tap>
   );
 }

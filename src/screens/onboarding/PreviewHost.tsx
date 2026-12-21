@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, ScrollView, Text, View, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useWebDialog } from '../../components/Dialog';
 import { defaultProfile } from '../../store/defaults';
 import { Button, C, Card, Title, Hint, Link, between } from '../../ui';
 import { diets, goals } from '../../utils/calculations';
@@ -27,20 +28,14 @@ export default class PreviewHost extends React.Component<Props> {
 function Run({ exit }: Props) {
   const [state, send] = React.useReducer(previewReducer, initial);
   const reset = () => send({ type: 'reset' });
-  React.useLayoutEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
-      event.stopPropagation();
-      event.preventDefault();
-      exit();
-    };
-    document.addEventListener('keydown', escape, true);
-    return () => document.removeEventListener('keydown', escape, true);
-  }, [exit]);
+  useWebDialog(exit);
   const draft = state.page === 'form' ? state.draft : null;
   return (
-    <Modal presentationStyle="fullScreen" animationType="none" onRequestClose={exit}>
+    <Modal
+      presentationStyle="fullScreen"
+      animationType="none"
+      onRequestClose={Platform.OS === 'web' ? undefined : exit}
+    >
       <SafeAreaView accessibilityViewIsModal style={{ flex: 1, backgroundColor: C.bg }}>
         <View
           style={[between, { backgroundColor: C.mintSoft, paddingHorizontal: 16, gap: 8, minHeight: 52 }]}

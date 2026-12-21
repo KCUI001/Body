@@ -43,12 +43,16 @@ export default function FirstSetup({
       return true;
     });
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) latestClose.current();
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) latestClose.current();
     };
-    if (Platform.OS === 'web') document.addEventListener('keydown', escape);
+    // Web TextInput stops bubbling key events. Dialog captures first at window.
+    if (Platform.OS === 'web') document.addEventListener('keydown', escape, true);
     return () => {
       back.remove();
-      if (Platform.OS === 'web') document.removeEventListener('keydown', escape);
+      if (Platform.OS === 'web') document.removeEventListener('keydown', escape, true);
     };
   }, []);
   return (
@@ -87,7 +91,7 @@ function DiscardDraft({
   return (
     <Dialog motion={motion}>
       <Card style={{ width: '100%', maxWidth: 420, maxHeight: '94%' }}>
-        <ScrollView contentContainerStyle={{ gap: 16 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16 }}>
           <Title>{hasDraft ? '放弃添加这位家人？' : '返回原档案'}</Title>
           {hasDraft && <Hint>这次填写的草稿会被删除，已建好的档案不会受影响。</Hint>}
           {error && (
