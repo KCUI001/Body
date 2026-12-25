@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   Platform,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { NavigationContainer, DefaultTheme, useIsFocused } from '@react-navigation/native';
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,6 +28,9 @@ import { MotionProvider, Motion, type PressOrigin } from '../components/Motion';
 import { OriginPage } from '../components/OriginPage';
 import { Brand } from '../components/Brand';
 import Coach, { StopNotice } from '../components/Coach';
+import { StatusBanner } from '../components/ui/StatusBanner';
+import { DURATION, EASE_OUT_R } from '../theme/motion';
+import { radius } from '../theme/radius';
 import { useBody } from '../store/body';
 import { FigureStyle, Title, Hint, Button, Link, Card, Tap, C, between, row } from '../ui';
 import { dateLabel, today } from '../utils/date';
@@ -38,7 +42,7 @@ import BodyScreen from '../metrics/BodyScreen';
 import FoodScreen from '../food/FoodScreen';
 import type { Meal } from '../food/model';
 import ProfileScreen from '../screens/ProfileScreen';
-import { TabHost, TabPane, type Tabs, type Tab, type Page } from './TabHost';
+import { TabHost, TabPane, isSubpage, type Tabs, type Tab, type Page } from './TabHost';
 import FirstSetup from './FirstSetup';
 import { MemberPicker } from './MemberPicker';
 import WelcomeScreen from '../screens/WelcomeScreen';
@@ -74,12 +78,12 @@ function Nav({ tab, pick, side }: { tab: Tab; pick: (t: Tab) => void; side: bool
             onPress={() => pick(name)}
             style={
               side
-                ? [row, s.nav, { paddingHorizontal: wide ? 21 : 16, backgroundColor: on ? C.pale : 'white' }]
+                ? [row, s.nav, { paddingHorizontal: wide ? 21 : 16, backgroundColor: on ? C.pale : C.surface }]
                 : s.tab
             }
           >
             <Icon color={color} size={22} strokeWidth={on ? 2.4 : 1.9} />
-            <Text style={{ fontSize: side ? 16 : 14, fontWeight: on ? '700' : '500', color }}>{name}</Text>
+            <Text style={{ fontSize: side ? 16 : 13, fontWeight: on ? '700' : '500', color }}>{name}</Text>
           </Tap>
         );
       })}
@@ -104,6 +108,40 @@ function FoodPage(props: Omit<React.ComponentProps<typeof FoodScreen>, 'rest' | 
     [profile, training, props.date],
   );
   return <FoodScreen {...props} rest={rest} targets={targetsFor(profile, rest)} />;
+}
+
+// Smooth UI-thread subpage enter/return transition without unmounting or blocking pointer events.
+function SubpageStage({ page, children }: { page: Page; children: React.ReactNode }) {
+  const { reduced } = useContext(Motion);
+  const inSub = isSubpage(page);
+  const routeKey = `${page.mode}:${page.meal ?? ''}`;
+  const prevKey = useRef(routeKey);
+  const prevSub = useRef(inSub);
+  const offset = useSharedValue(0);
+  const alpha = useSharedValue(1);
+
+  useEffect(() => {
+    if (prevKey.current === routeKey) return;
+    const enteringSub = inSub && !prevSub.current;
+    prevKey.current = routeKey;
+    prevSub.current = inSub;
+    if (reduced) {
+      offset.value = 0;
+      alpha.value = 1;
+      return;
+    }
+    offset.value = enteringSub ? 14 : -10;
+    alpha.value = 0.76;
+    offset.value = withTiming(0, { duration: DURATION.base, easing: EASE_OUT_R });
+    alpha.value = withTiming(1, { duration: DURATION.base, easing: EASE_OUT_R });
+  }, [routeKey, inSub, reduced, offset, alpha]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: alpha.value,
+    transform: [{ translateX: offset.value }],
+  }));
+
+  return <Animated.View style={[{ gap: 14 }, animatedStyle]}>{children}</Animated.View>;
 }
 
 const Content = React.memo(function Content({
@@ -134,9 +172,18 @@ const Content = React.memo(function Content({
         setup={setup}
       />
     );
-  if (tab === '训练') return <TrainingScreen mode={mode} date={date} onMode={(m, d) => open('训练', d, m)} />;
+  if (tab === '训练')
+    return (
+      <SubpageStage page={page}>
+        <TrainingScreen mode={mode} date={date} onMode={(m, d) => open('训练', d, m)} />
+      </SubpageStage>
+    );
   if (tab === '饮食')
-    return <FoodPage date={date} meal={meal} onMeal={eat} onDate={(d) => open('饮食', d)} />;
+    return (
+      <SubpageStage page={page}>
+        <FoodPage date={date} meal={meal} onMeal={eat} onDate={(d) => open('饮食', d)} />
+      </SubpageStage>
+    );
   if (tab === '身体') return <BodyScreen onEditProfile={setup} onTrendDate={onTrendDate} />;
   return <ProfileScreen setup={setup} />;
 });
@@ -172,10 +219,12 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
   const retry = useBody((s) => s.retry);
   const {
     tab,
+    returnTo,
     page: { date, mode, meal },
     sub,
     select,
     open,
+    goBack,
     paused,
     blocked,
     risk,
@@ -188,8 +237,6 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
   const mainLayer = useRef<View>(null);
   const focused = useIsFocused();
   React.useLayoutEffect(() => {
-    // The transparent stack keeps this screen mounted for the return transition.
-    // On web it must also leave the tab order while the other page is on top.
     const layer = mainLayer.current;
     if (Platform.OS !== 'web' || !(layer instanceof HTMLElement)) return;
     layer.inert = !focused;
@@ -208,15 +255,14 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
     trendDate.current = day;
   }, []);
   const home = tab === '今日';
-  const page = mode === 'session' ? '跟练' : mode === 'history' ? '训练日志' : meal ? '记录' + meal : tab;
+  const pageTitle = mode === 'session' ? '跟练' : mode === 'history' ? '训练日志' : meal ? '记录' + meal : tab;
+  const showBack = sub || (!!returnTo && returnTo !== tab);
+
   const onBack = useRef<() => boolean>(() => false);
   React.useLayoutEffect(() => {
     onBack.current = () => {
       if (!navigation.isFocused()) return false;
-      if (sub) open(tab, date);
-      else if (!home) select('今日');
-      else return false;
-      return true;
+      return goBack();
     };
   });
   useEffect(() => {
@@ -224,21 +270,23 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
     const handle = BackHandler.addEventListener('hardwareBackPress', () => onBack.current());
     return () => handle.remove();
   }, [focused]);
+
   const nav = <Nav key={currentDay + tabs.safety} tab={tab} pick={select} side={side} />;
   const compact = width < 540;
   const narrow = width / fontScale < 370;
   const secondLine = home && width / fontScale < 440;
   const setupAction = (
     <Tap style={[row, { gap: 4, minHeight: 44 }]} onPress={setup}>
-      <Text style={{ color: compact ? C.blue : C.muted, fontSize: 15 }}>
+      <Text style={{ color: compact ? C.blue : C.muted, fontSize: 15, fontWeight: compact ? '600' : '500' }}>
         {hasDraft ? '继续填写' : compact ? '示例 · 建档' : side ? '使用我的档案' : '示例 · 建立档案'}
       </Text>
       {!compact && <ChevronRight size={15} color={C.muted} />}
     </Tap>
   );
   const dateText = narrow ? dateLabel(date).replace('  星期', ' 周') : dateLabel(date);
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: side ? C.bg : 'white' }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: side ? C.bg : C.surface }}>
       <View
         ref={mainLayer}
         style={{ flex: 1, flexDirection: side ? 'row' : 'column', backgroundColor: C.bg }}
@@ -254,15 +302,15 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                   width: '100%',
                   maxWidth: home ? 1112 : 760,
                   gap: 8,
-                  paddingTop: compact ? 15 : 28,
-                  paddingBottom: home ? 0 : compact ? 16 : 24,
+                  paddingTop: compact ? 14 : 26,
+                  paddingBottom: home ? 0 : compact ? 14 : 22,
                 },
               ]}
             >
-              <View style={[row, { gap: 9, flex: 1 }]}>
+              <View style={[row, { gap: 8, flex: 1 }]}>
                 {home && !sub && focused && <MemberPicker key={currentDay + tabs.safety} setup={setup} />}
-                {sub && (
-                  <Tap accessibilityLabel="返回" hitSlop={8} onPress={() => open(tab, date)}>
+                {showBack && (
+                  <Tap accessibilityLabel="返回" hitSlop={8} onPress={goBack} style={s.backBtn}>
                     <ArrowLeft color={C.ink} size={22} />
                   </Tap>
                 )}
@@ -272,12 +320,12 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                     accessibilityRole="header"
                     style={{
                       flex: 1,
-                      fontSize: compact ? (narrow ? 19 : 21) : 27,
+                      fontSize: compact ? (narrow ? 20 : 22) : 26,
                       fontWeight: '700',
                       color: C.ink,
                     }}
                   >
-                    {page}
+                    {pageTitle}
                   </Text>
                 )}
               </View>
@@ -286,7 +334,7 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                 {!paused && (
                   <Tap
                     accessibilityLabel="问教练"
-                    style={[row, s.coach, { paddingHorizontal: compact ? 11 : 17 }]}
+                    style={[row, s.coach, { paddingHorizontal: compact ? 11 : 16 }]}
                     onPress={() => ask(true)}
                   >
                     <Sparkles size={18} color={C.blue} strokeWidth={2.2} />
@@ -306,13 +354,13 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                     width: '100%',
                     maxWidth: 1112,
                     flexWrap: 'wrap',
-                    paddingVertical: secondLine && demo ? 0 : 8,
+                    paddingVertical: secondLine && demo ? 0 : 6,
                   },
                 ]}
               >
                 <View style={[row, { gap: 5, flexWrap: 'wrap', flexShrink: 1 }]}>
                   {!compact && <CalendarDays size={15} color={C.muted} />}
-                  <Text style={{ fontSize: compact ? 14 : 15, color: C.muted }}>{dateText}</Text>
+                  <Text style={{ fontSize: 13, fontWeight: '500', color: C.muted }}>{dateText}</Text>
                   {date !== today() && <Link label="今天" onPress={() => open('今日')} />}
                 </View>
                 {secondLine && demo && setupAction}
@@ -332,26 +380,27 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                 padding={compact ? 16 : side && width >= 1200 ? 40 : 26}
               >
                 {visible && blocked && !paused && !unavailable && (
-                  <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
-                    {warnings[risk ?? 'special']}
-                  </Text>
+                  <StatusBanner tone="danger" role="alert" text={warnings[risk ?? 'special']} />
                 )}
                 {visible && unsaved && (
-                  <Card>
-                    <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 15, lineHeight: 23 }}>
-                      记录尚未保存到本机，请检查存储空间。
-                      {Platform.OS === 'web' &&
-                        '如果其他窗口已更改或删除档案，请先核对。重新打开时只会显示已保存的记录。'}
-                    </Text>
-                    <Link label="重试保存" onPress={retry} />
-                  </Card>
+                  <StatusBanner
+                    tone="danger"
+                    role="alert"
+                    text={
+                      '记录尚未保存到本机，请检查存储空间。' +
+                      (Platform.OS === 'web'
+                        ? '如果其他窗口已更改或删除档案，请先核对。重新打开时只会显示已保存的记录。'
+                        : '')
+                    }
+                    action={<Link label="重试保存" onPress={retry} />}
+                  />
                 )}
                 {visible && notice !== '' && (
                   <Tap
-                    style={[between, { backgroundColor: C.pale, padding: 14, borderRadius: 14 }]}
+                    style={[between, { backgroundColor: C.pale, padding: 14, borderRadius: radius.md }]}
                     onPress={() => notify('')}
                   >
-                    <Hint style={{ flex: 1, color: C.blue }}>{notice}</Hint>
+                    <Hint style={{ flex: 1, color: C.blue, fontSize: 14 }}>{notice}</Hint>
                     <X size={17} color={C.blue} />
                   </Tap>
                 )}
@@ -385,9 +434,9 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                     setup={setup}
                   />
                 )}
-                {!gated && name !== '我的' && (
-                  <Text style={{ color: C.muted, textAlign: 'center', fontSize: 15, marginTop: 4 }}>
-                    {demo ? '示例记录仅本次有效 · ' : ''}非医疗建议
+                {!gated && demo && name === '今日' && (
+                  <Text style={{ color: C.muted, textAlign: 'center', fontSize: 12 }}>
+                    当前为示例体验 · 建立档案后独立保存
                   </Text>
                 )}
               </TabPane>
@@ -395,7 +444,7 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
           })}
           {coach && !paused && focused && (
             <Coach
-              page={page}
+              page={pageTitle}
               date={tab === '身体' ? trendDate.current : date}
               close={() => ask(false)}
               train={(day) => open('训练', day, 'session')}
@@ -497,7 +546,7 @@ function MemberSession() {
 }
 const s = StyleSheet.create({
   side: {
-    backgroundColor: 'white',
+    backgroundColor: C.surface,
     paddingTop: 36,
     paddingBottom: 27,
     paddingHorizontal: 18,
@@ -507,12 +556,13 @@ const s = StyleSheet.create({
   },
   bottom: {
     flexDirection: 'row',
-    backgroundColor: 'white',
-    paddingVertical: 7,
+    backgroundColor: C.surface,
+    paddingVertical: 6,
     borderTopWidth: 1,
     borderColor: C.line,
   },
-  nav: { gap: 15, minHeight: 52, borderRadius: 14 },
-  tab: { alignItems: 'center', justifyContent: 'center', gap: 4, flex: 1, minHeight: 50 },
-  coach: { backgroundColor: 'white', minHeight: 41, borderRadius: 24, gap: 7 },
+  nav: { gap: 15, minHeight: 52, borderRadius: radius.md },
+  tab: { alignItems: 'center', justifyContent: 'center', gap: 3, flex: 1, minHeight: 50 },
+  coach: { backgroundColor: C.surface, minHeight: 42, borderRadius: radius.full, gap: 7 },
+  backBtn: { minWidth: 40, minHeight: 44, justifyContent: 'center', paddingRight: 4 },
 });

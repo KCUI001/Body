@@ -1,4 +1,5 @@
 import React from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
@@ -14,13 +15,15 @@ export default function App() {
     if (ready) setStyle(enableManrope());
   }, [ready]);
   return (
-    <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <ErrorBoundary>
-        <FigureStyle.Provider value={style}>
-          <AppNavigator />
-        </FigureStyle.Provider>
-      </ErrorBoundary>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <ErrorBoundary>
+          <FigureStyle.Provider value={style}>
+            <AppNavigator />
+          </FigureStyle.Provider>
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

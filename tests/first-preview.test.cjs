@@ -13,15 +13,18 @@ test('预览组件及本地依赖不能访问生产状态、导航、存储、�
   const libraries = [
     'react',
     'react-native',
+    'react-native-reanimated',
+    'react-native-gesture-handler',
     'react-native-safe-area-context',
     'react-native-svg',
     'lucide-react-native',
+    'expo-haptics',
   ];
   function check(file) {
     if (visited.has(file)) return;
     visited.add(file);
     const name = path.relative(root, file).replaceAll('\\', '/');
-    assert.doesNotMatch(name, /^(?:store\/(?!defaults\.ts$)|navigation\/|utils\/export\b|\.\.)/);
+    assert.doesNotMatch(name, /^(?:store\/(?!defaults\.ts$)|navigation\/|food\/photo\/|utils\/export\b|\.\.)/);
     const code = fs.readFileSync(file, 'utf8');
     const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
     function visit(node) {

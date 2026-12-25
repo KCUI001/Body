@@ -11,31 +11,21 @@ import {
   ViewStyle,
   Platform,
 } from 'react-native';
-import { EASE_OUT, Motion, nativeDriver } from './components/Motion';
 import { ChevronRight, TriangleAlert } from 'lucide-react-native';
+import { EASE_OUT, Motion, nativeDriver } from './components/Motion';
+import { colors, monoFont, radius, shadows, spacing, typography } from './theme';
+import { triggerHaptic, type HapticKind } from './theme/motion';
 
-export const C = {
-  mint: '#12947F',
-  mintSoft: '#E2F7F1',
-  mintLine: '#9EE1CE',
-  surface: '#FFFFFF',
-  border: '#E6EBF2',
-  ink: '#18233B',
-  muted: '#616D83',
-  blue: '#315EED',
-  pale: '#EBF1FF',
-  line: '#E6EBF2',
-  bg: '#F4F6FA',
-  red: '#B53137',
-  green: '#108064',
-};
+export const C = colors;
+export { colors, spacing, radius, shadows, typography };
 export const row: ViewStyle = { flexDirection: 'row', alignItems: 'center' };
 export const between: ViewStyle = { ...row, justifyContent: 'space-between' };
+
 // Brand and FoodScreen also read this live binding. Replace the style object
 // once the font loads so native style diffing can still see the previous value.
 export let figures: TextStyle = {
   color: C.ink,
-  fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  fontFamily: monoFont,
   fontVariant: ['tabular-nums'],
 };
 export const FigureStyle = React.createContext(figures);
@@ -43,37 +33,32 @@ export function enableManrope() {
   if (figures.fontFamily !== 'Manrope') figures = { ...figures, fontFamily: 'Manrope' };
   return figures;
 }
+
 export const fieldStyle: TextStyle = {
   minWidth: 0,
   paddingHorizontal: 14,
-  paddingVertical: 12,
+  paddingVertical: 11,
   minHeight: 48,
   backgroundColor: C.bg,
-  borderRadius: 12,
+  borderRadius: radius.md,
   fontSize: 16,
   color: C.ink,
 };
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: C.surface,
-    borderRadius: 20,
-    padding: 20,
-    gap: 16,
+    borderRadius: radius.lg,
+    padding: 18,
+    gap: 14,
     borderWidth: 1,
-    borderColor: 'rgba(24,35,59,0.05)',
+    borderColor: C.cardBorder,
   },
   elevated: {
-    shadowColor: C.ink,
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
-    overflow: 'visible',
-    ...(Platform.OS === 'web' && {
-      boxShadow: '0 2px 4px rgba(24,35,59,0.03), 0 8px 24px rgba(24,35,59,0.06)',
-    }),
+    ...shadows.raised,
   },
 });
+
 export function Card({
   style,
   children,
@@ -85,13 +70,18 @@ export function Card({
 }) {
   return <View style={[styles.card, style, elevated && styles.elevated]}>{children}</View>;
 }
+
 export function Title({ style, children }: { style?: StyleProp<TextStyle>; children: React.ReactNode }) {
-  return <Text style={[{ fontSize: 19, fontWeight: '700', color: C.ink }, style]}>{children}</Text>;
+  return <Text style={[typography.cardTitle, style]}>{children}</Text>;
 }
+
+// Upgraded to crisp 13.5px secondary metadata scale so hints stop competing with 16px primary body text.
 export function Hint({ style, children }: { style?: StyleProp<TextStyle>; children: React.ReactNode }) {
-  return <Text style={[{ fontSize: 15, lineHeight: 23, color: C.muted }, style]}>{children}</Text>;
+  return <Text style={[typography.meta, style]}>{children}</Text>;
 }
+
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 // Keep larger caller targets and leave any existing transform intact.
 function pressLayout(style: StyleProp<ViewStyle>) {
   let minWidth = 44,
@@ -108,8 +98,10 @@ function pressLayout(style: StyleProp<ViewStyle>) {
   read(style);
   return { target: { minWidth, minHeight }, transformed };
 }
+
 export function Tap({
   feedback = 'scale',
+  haptic,
   style,
   disabled,
   children,
@@ -120,6 +112,7 @@ export function Tap({
   ...props
 }: Omit<PressableProps, 'style' | 'children'> & {
   feedback?: 'scale' | 'opacity' | 'none';
+  haptic?: HapticKind | false;
   style?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
@@ -158,11 +151,13 @@ export function Tap({
       ref={target}
       accessibilityRole="button"
       disabled={disabled}
+      pressRetentionOffset={12}
       onHoverIn={() => setHover(true)}
       onHoverOut={() => setHover(false)}
       {...props}
       onPressIn={(event) => {
-        animatePress(1, 80);
+        animatePress(1, 90);
+        if (haptic) triggerHaptic(haptic, reduced);
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
@@ -201,25 +196,40 @@ export function Tap({
     </AnimatedPressable>
   );
 }
+
 export function Button({
   label,
   onPress,
   variant = 'primary',
+  size = 'md',
   disabled,
   style,
 }: {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'soft' | 'danger';
+  variant?: 'primary' | 'soft' | 'danger' | 'ghost';
+  size?: 'sm' | 'md' | 'lg';
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const danger = variant === 'danger';
+  const soft = variant === 'soft';
+  const ghost = variant === 'ghost';
+  const textColor = soft || ghost ? C.blue : C.onPrimary;
+  const bg =
+    variant === 'primary'
+      ? C.blue
+      : danger
+        ? C.red
+        : soft
+          ? C.pale
+          : 'transparent';
+  const minHeight = size === 'sm' ? 44 : size === 'lg' ? 52 : 48;
   const text = (
     <Text
       style={{
-        color: variant === 'soft' ? C.blue : 'white',
-        fontSize: 16,
+        color: textColor,
+        fontSize: size === 'sm' ? 15 : 16,
         fontWeight: '700',
         textAlign: 'center',
         flexShrink: 1,
@@ -230,7 +240,8 @@ export function Button({
   );
   return (
     <Tap
-      feedback={danger ? 'opacity' : 'scale'}
+      feedback={danger || ghost ? 'opacity' : 'scale'}
+      haptic={danger ? 'warning' : 'light'}
       accessibilityLabel={danger ? label : undefined}
       disabled={disabled}
       onPress={onPress}
@@ -238,24 +249,27 @@ export function Button({
         {
           alignItems: 'center',
           justifyContent: 'center',
-          minHeight: 48,
-          paddingHorizontal: 16,
-          paddingVertical: 10,
-          borderRadius: 14,
-          backgroundColor: variant === 'primary' ? C.blue : variant === 'danger' ? C.red : C.pale,
+          minHeight,
+          paddingHorizontal: size === 'sm' ? 12 : 16,
+          paddingVertical: size === 'sm' ? 8 : 10,
+          borderRadius: radius.md,
+          backgroundColor: bg,
         },
         style,
       ]}
     >
       {danger ? (
         <View style={[row, { gap: 8, maxWidth: '100%', justifyContent: 'center' }]}>
-          <TriangleAlert color="white" size={18} />
+          <TriangleAlert color={C.onPrimary} size={18} />
           {text}
         </View>
-      ) : text}
+      ) : (
+        text
+      )}
     </Tap>
   );
 }
+
 export function Link({
   label,
   onPress,

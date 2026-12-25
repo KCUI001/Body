@@ -1,6 +1,27 @@
-import React, { useContext, useRef, useState, useEffect } from 'react';
-import { Animated, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated as RNAnimated,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import Animated, {
+  cancelAnimation,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { colors } from '../theme/colors';
+import { radius } from '../theme/radius';
+import { projectVelocity, rubberband, SPRING_SHEET, triggerHaptic } from '../theme/motion';
 import { EASE_OUT, Motion, nativeDriver } from './Motion';
 
 const webDialogs: object[] = [];
@@ -21,7 +42,8 @@ export function useWebDialog(close: () => void, origin?: React.RefObject<View>) 
         event.isComposing ||
         event.defaultPrevented ||
         webDialogs[webDialogs.length - 1] !== entry
-      ) return;
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) latestClose.current();
@@ -40,7 +62,8 @@ export function useWebDialog(close: () => void, origin?: React.RefObject<View>) 
           webDialogs[webDialogs.length - 1] === remaining &&
           trigger.isConnected &&
           !trigger.closest('[inert], [aria-hidden="true"]')
-        ) trigger.focus({ preventScroll: true });
+        )
+          trigger.focus({ preventScroll: true });
       });
     };
   }, [origin]);
@@ -48,9 +71,9 @@ export function useWebDialog(close: () => void, origin?: React.RefObject<View>) 
 
 // Keep the native window mounted until the exit finishes. A second tap/back must
 // never submit the same record twice or steal the pending navigation action.
-export function useDialog(onClosed: () => void, { submitDuration = 130 }: { submitDuration?: number } = {}) {
+export function useDialog(onClosed: () => void, { submitDuration = 140 }: { submitDuration?: number } = {}) {
   const { reduced } = useContext(Motion);
-  const [progress] = useState(() => new Animated.Value(0));
+  const [progress] = useState(() => new RNAnimated.Value(0));
   const [closing, setClosing] = useState(false);
   const leaving = useRef(false);
   const shown = useRef(false);
@@ -75,7 +98,7 @@ export function useDialog(onClosed: () => void, { submitDuration = 130 }: { subm
       complete();
       return;
     }
-    Animated.timing(progress, {
+    RNAnimated.timing(progress, {
       toValue,
       duration,
       easing: EASE_OUT,
@@ -88,16 +111,17 @@ export function useDialog(onClosed: () => void, { submitDuration = 130 }: { subm
   function show() {
     if (shown.current || leaving.current) return;
     shown.current = true;
-    play(true, 180);
+    play(true, 210);
   }
   function dismiss(after?: () => void, commit?: () => void) {
     if (leaving.current) return;
     leaving.current = true;
+    if (commit) triggerHaptic('light', reduced);
     // Persist while the original screen is still mounted, even if it is backgrounded mid-exit.
     commit?.();
     setClosing(true);
     Keyboard.dismiss();
-    play(false, commit ? submitDuration : 130, () => {
+    play(false, commit ? submitDuration : 150, () => {
       onClosed();
       after?.();
     });
@@ -114,18 +138,73 @@ export function useDialog(onClosed: () => void, { submitDuration = 130 }: { subm
 
 export function Dialog({
   motion,
+  sheet = true,
+  backdropClose = true,
   children,
 }: {
   motion: ReturnType<typeof useDialog>;
+  sheet?: boolean;
+  backdropClose?: boolean;
   children: React.ReactNode;
 }) {
   const { progress, show, close, closing } = motion;
   useWebDialog(close);
   const { reduced } = useContext(Motion);
-  const shift = React.useMemo(
-    () => progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }),
-    [progress],
+  const { width, height } = useWindowDimensions();
+  const isBottomSheet = sheet && width < 640;
+  const slideOffset = isBottomSheet ? 28 : 14;
+  const shift = useMemo(
+    () => progress.interpolate({ inputRange: [0, 1], outputRange: [slideOffset, 0] }),
+    [progress, slideOffset],
   );
+
+  // UI-thread drag-to-dismiss on the sheet grabber header
+  const dragY = useSharedValue(0);
+  const dragStart = useSharedValue(0);
+  const sheetSpan = Math.max(280, height * 0.65);
+
+  const snapHomeHaptic = () => triggerHaptic('light', reduced);
+
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!reduced && isBottomSheet && !closing)
+        .activeOffsetY([-10, 10])
+        .onStart(() => {
+          cancelAnimation(dragY);
+          dragStart.value = dragY.value;
+        })
+        .onUpdate((e) => {
+          const next = dragStart.value + e.translationY;
+          dragY.value = next >= 0 ? next : rubberband(next, 120);
+        })
+        .onEnd((e) => {
+          const projected = dragY.value + projectVelocity(e.velocityY);
+          if (dragY.value > 72 || projected > sheetSpan * 0.35) {
+            dragY.value = withSpring(
+              sheetSpan,
+              {
+                duration: 240,
+                dampingRatio: 1,
+                velocity: e.velocityY,
+                overshootClamping: true,
+              },
+              (finished) => {
+                if (finished) runOnJS(close)();
+              },
+            );
+          } else {
+            dragY.value = withSpring(0, { ...SPRING_SHEET, velocity: e.velocityY });
+            runOnJS(snapHomeHaptic)();
+          }
+        }),
+    [reduced, isBottomSheet, closing, dragY, dragStart, sheetSpan, close],
+  );
+
+  const dragStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value }],
+  }));
+
   return (
     <Modal
       transparent
@@ -134,33 +213,86 @@ export function Dialog({
       onShow={show}
       onRequestClose={Platform.OS === 'web' ? undefined : close}
     >
-      <Animated.View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(18,32,63,0.4)', opacity: progress }]}
-      />
-      <SafeAreaView
-        style={{ flex: 1 }}
-        accessibilityViewIsModal
-        accessibilityElementsHidden={closing}
-        importantForAccessibility={closing ? 'no-hide-descendants' : 'auto'}
-        pointerEvents={closing ? 'none' : 'auto'}
-      >
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <Animated.View
-            testID="dialog-panel"
-            style={{
-              flex: 1,
-              padding: 14,
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: progress,
-              transform: reduced ? [] : [{ translateY: shift }],
-            }}
-          >
-            {children}
-          </Animated.View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <RNAnimated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.backdrop, opacity: progress }]}
+        />
+        <SafeAreaView
+          style={{ flex: 1 }}
+          accessibilityViewIsModal
+          accessibilityElementsHidden={closing}
+          importantForAccessibility={closing ? 'no-hide-descendants' : 'auto'}
+          pointerEvents={closing ? 'none' : 'auto'}
+        >
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+            <RNAnimated.View
+              testID="dialog-panel"
+              style={{
+                flex: 1,
+                paddingHorizontal: isBottomSheet ? 8 : 14,
+                paddingTop: 14,
+                paddingBottom: isBottomSheet ? 8 : 14,
+                alignItems: 'center',
+                justifyContent: isBottomSheet ? 'flex-end' : 'center',
+                opacity: progress,
+                transform: reduced ? [] : [{ translateY: shift }],
+              }}
+            >
+              {backdropClose && (
+                <Pressable
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  aria-hidden
+                  onPress={close}
+                  style={StyleSheet.absoluteFill}
+                />
+              )}
+              <Animated.View
+                style={[
+                  {
+                    width: '100%',
+                    alignItems: 'center',
+                    maxHeight: '96%',
+                  },
+                  isBottomSheet && dragStyle,
+                ]}
+              >
+                {isBottomSheet && (
+                  <GestureDetector gesture={pan}>
+                    <View
+                      accessibilityElementsHidden
+                      importantForAccessibility="no"
+                      aria-hidden
+                      style={s.grabberHit}
+                    >
+                      <View style={s.grabberPill} />
+                    </View>
+                  </GestureDetector>
+                )}
+                {children}
+              </Animated.View>
+            </RNAnimated.View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
+
+const s = StyleSheet.create({
+  grabberHit: {
+    width: 120,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: -4,
+    zIndex: 2,
+  },
+  grabberPill: {
+    width: 38,
+    height: 4.5,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,255,255,0.72)',
+  },
+});
