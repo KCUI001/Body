@@ -37,6 +37,7 @@
 | 跨日虚拟时钟并发稳定性压测 | `$env:BODY_WEB_PORT="18302"; node node_modules/@playwright/test/cli.js test tests/p0-rollover.spec.cjs --repeat-each=10 --workers=6` | **通过**（**70 / 70 通过**，零抖动） |
 | 全量 Playwright Web 端到端回归 | `$env:BODY_WEB_PORT="18303"; node node_modules/@playwright/test/cli.js test --workers=8` | **通过**（**281 / 281 全部通过**，含新增 `tests/ux4-renovation.spec.cjs` 3 项端到端验收） |
 | Android / iOS 双端原生 Bundle 导出 | `npx.cmd --no-install expo export -p android -p ios --output-dir D:/Project/scratch/body-ux4-native-export` | **通过**（Android `3.54 MB` 与 iOS `3.53 MB` Hermes `.hbc` 产物均成功导出，验证后临时目录已清理） |
+| Android 签名 APK 构建与历史覆盖升级验签 | `npm.cmd run build:apk -- Body-0.3.0-preview.7-9b18427a32f2.apk` & `npm.cmd run verify:upgrade`（构建 5 / 6 / 7 → 8） | **通过**（760 Gradle tasks，`Body-0.4.0-preview.8-37f71bc6fdb3.apk`，`86,364,172` 字节，SHA-256 `37f71bc6fdb318c6c78e27defb9b612bca9a84bda336c5636f6eebb0cd4867c4`，包名 `com.body.app` 与单签证书 `fac61745...3b9c` 校验一致，已发布至 GitHub Release `v0.4.0-preview.8`） |
 
 ## 三、未验项与风险边界声明
 
