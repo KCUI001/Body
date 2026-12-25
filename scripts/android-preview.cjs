@@ -37,9 +37,11 @@ try {
 
 const permissions =
   'node_modules/expo-modules-core/android/src/main/java/expo/modules/adapters/react/permissions/PermissionsService.kt';
+const reanimatedCmake = 'node_modules/react-native-reanimated/android/CMakeLists.txt';
 const gradle = 'android/build.gradle';
 const root = fs.readFileSync(gradle, 'utf8');
 const source = fs.readFileSync(permissions, 'utf8');
+const reanimatedSource = fs.existsSync(reanimatedCmake) ? fs.readFileSync(reanimatedCmake, 'utf8') : null;
 const sdk36 = `
 
 // Use the installed Android SDK for this local verification build.
@@ -64,6 +66,10 @@ try {
       'requestedPermissions.orEmpty().contains(permission)',
     ),
   );
+  // NDK 27 (Clang 18) promotes new C++20 warnings under Reanimated 3.10.x's -Werror.
+  if (reanimatedSource !== null) {
+    fs.writeFileSync(reanimatedCmake, reanimatedSource.replace('-Wall -Werror', '-Wall'));
+  }
   fs.writeFileSync(
     gradle,
     root.replace('26.1.10909125', '27.1.12297006') + (root.includes('verification build') ? '' : sdk36),
@@ -87,6 +93,7 @@ try {
 } finally {
   fs.writeFileSync(gradle, root);
   fs.writeFileSync(permissions, source);
+  if (reanimatedSource !== null) fs.writeFileSync(reanimatedCmake, reanimatedSource);
 }
 const apk = 'android/app/build/outputs/apk/release/app-release.apk';
 verifyBuild(apk, expo, previousFile);
