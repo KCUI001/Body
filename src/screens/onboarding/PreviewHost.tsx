@@ -1,5 +1,6 @@
 import React from 'react';
 import { Modal, ScrollView, Text, View, Platform } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useWebDialog } from '../../components/Dialog';
 import { defaultProfile } from '../../store/defaults';
@@ -36,6 +37,7 @@ function Run({ exit }: Props) {
       animationType="none"
       onRequestClose={Platform.OS === 'web' ? undefined : exit}
     >
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaView accessibilityViewIsModal style={{ flex: 1, backgroundColor: C.bg }}>
         <View
           style={[between, { backgroundColor: C.mintSoft, paddingHorizontal: 16, gap: 8, minHeight: 52 }]}
@@ -71,7 +73,7 @@ function Run({ exit }: Props) {
               ) : (
                 <>
                   <Title>建档预览完成</Title>
-                  <Text style={{ fontSize: 17, color: C.ink }}>
+                  <Text style={{ fontSize: 16, fontWeight: '600', color: C.ink }}>
                     {state.profile.name || '体验者'} · {goals[state.profile.goal]}
                   </Text>
                   <Hint>
@@ -109,6 +111,7 @@ function Run({ exit }: Props) {
           />
         )}
       </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

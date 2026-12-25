@@ -8,6 +8,7 @@ export type Habit = '饮水' | '拉伸' | '睡眠';
 export type Draft = {
   profile: Profile;
   step: number;
+  wizard?: 7;
   numbers: { height: string; weight: string; age: string };
   allergyText?: string;
 };
@@ -50,10 +51,20 @@ export const emptyDemoData = (profile: Profile = defaultProfile()): Data => ({
   hidden: [],
   risk: null,
 });
+
+// Map legacy 5-step drafts (0..4 without wizard:7) seamlessly into the 7-step micro-wizard (0..6).
+const legacyMap = [0, 2, 3, 5, 6] as const;
+export function normalizeDraft(draft: Draft): Draft {
+  if (draft.wizard === 7) return draft;
+  const mapped = draft.step >= 0 && draft.step < legacyMap.length ? legacyMap[draft.step] : 0;
+  return { ...draft, step: mapped, wizard: 7 };
+}
+
 export function draftFor(profile: Profile, step = 0): Draft {
   return {
     profile,
     step,
+    wizard: 7,
     numbers: {
       age: String(profile.age || ''),
       height: String(profile.height || ''),

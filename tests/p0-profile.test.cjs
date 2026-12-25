@@ -39,11 +39,11 @@ const state = (delta = {}, training = emptyTraining) => ({
   blocked: false,
 });
 
-test('已有档案逐步通过不确认跳过项，改称呼后课程和营养目标保持不变', () => {
+test('已有档案逐步通过不确认跳过项，改称呼后课程和营养目标保持不变，旧五步草稿自动对齐七步', () => {
   for (const skipped of [[], [3], [1, 2, 3, 4]]) {
     const before = state({ skipped, name: '原称呼' }).profile;
     let draft = draftFor({ ...before, name: '新称呼' });
-    for (let step = 0; step < 5; step++) {
+    for (let step = 0; step < 7; step++) {
       const next = advance(draft, false, step === 0);
       assert.equal(next.step, step + 1);
       draft = { ...draft, ...next };
@@ -52,14 +52,17 @@ test('已有档案逐步通过不确认跳过项，改称呼后课程和营养�
     assert.deepEqual(targetsFor(draft.profile, false), targetsFor(before, false));
     assert.deepEqual(getSession(draft.profile, emptyTraining, date), getSession(before, emptyTraining, date));
   }
+  // Legacy 5-step draft (without wizard:7) maps step 4 -> 6 seamlessly
+  const legacy = { profile, step: 4, numbers: { age: '30', height: '165', weight: '60' } };
+  assert.equal(advance(legacy, false, true).step, 7);
 });
 
 test('明确重选只清除当前步，主动跳过不重复，保留跳过仍验证数值', () => {
-  const draft = draftFor({ ...profile, skipped: [1, 3, 4] }, 3);
+  const draft = draftFor({ ...profile, skipped: [1, 3, 4] }, 5);
   assert.deepEqual(advance(draft, false, true).profile.skipped, [1, 4]);
   assert.deepEqual(advance(draft, true, true).profile.skipped, [1, 3, 4]);
-  assert.deepEqual(advance({ ...draft, step: 2 }, true, false).profile.skipped, [1, 3, 4, 2]);
-  assert.match(advance({ ...draft, step: 0, numbers: { age: '111' } }, false, false).error, /核对年龄/);
+  assert.deepEqual(advance({ ...draft, step: 3 }, true, false).profile.skipped, [1, 3, 4, 2]);
+  assert.match(advance({ ...draft, step: 1, numbers: { age: '111' } }, false, false).error, /核对年龄/);
 });
 
 test('同热量换高蛋白或少碳水，两类日目标均反映配比，素食不虚报调整', () => {

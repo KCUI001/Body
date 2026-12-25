@@ -79,7 +79,7 @@ test('同意前不接收输入，示例只读，重开后无草稿', () => {
   assert.deepEqual(b.food.custom, []);
   assert.deepEqual(b.profile.restrictions, []);
 });
-test('五步校验、跳过、回退、过敏原与完成结果只作用于本轮', () => {
+test('七步微向导校验、跳过、回退、过敏原与完成结果只作用于本轮', () => {
   let state = initial;
   const send = (type, props = {}) => (state = previewReducer(state, { type, ...props }));
   const start = () => {
@@ -87,6 +87,9 @@ test('五步校验、跳过、回退、过敏原与完成结果只作用于本�
     send('agree', { profile: defaultProfile() });
   };
   start();
+  send('text', { field: 'name', raw: '虚构' });
+  send('next');
+  assert.equal(state.draft.step, 1);
   for (const [field, raw] of [
     ['age', '1.5'],
     ['height', '99'],
@@ -95,18 +98,19 @@ test('五步校验、跳过、回退、过敏原与完成结果只作用于本�
     send('text', { field, raw });
     send('next', { skip: true });
     assert.match(state.error, /请核对/);
-    assert.equal(state.draft.step, 0);
+    assert.equal(state.draft.step, 1);
     send('text', { field, raw: '' });
   }
-  send('text', { field: 'name', raw: '虚构' });
   send('text', { field: 'weight', raw: '58.5' });
   send('next');
   assert.equal(state.draft.profile.weight, 58.5);
+  assert.equal(state.draft.step, 2);
   send('next', { skip: true });
   assert.deepEqual(state.draft.profile.skipped, [1]);
   send('back');
   send('edit', { delta: { goal: 'gain' } });
   send('next');
+  send('next', { skip: true });
   send('next', { skip: true });
   send('next');
   send('text', { field: 'allergies', raw: '牛奶，花生' });

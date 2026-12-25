@@ -12,6 +12,7 @@ import {
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Download, Trash2, ShieldCheck, ChevronRight, UserRound } from 'lucide-react-native';
 import PreviewHost from './onboarding/PreviewHost';
+import { QuickProfileSections } from './QuickProfileSections';
 import { Avatar, avatarNames } from '../components/Avatars';
 import { Dialog, useDialog } from '../components/Dialog';
 import { Motion } from '../components/Motion';
@@ -477,30 +478,19 @@ export default function ProfileScreen({
             </View>
           </Tap>
           {!demo && <IdentityEntry />}
-          {!demo && <DeleteData key="member" member={member} />}
-          <View style={{ gap: 6 }}>
-            <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
-              <Text style={{ fontSize: 16, fontWeight: '600', color: C.ink }}>{goals[p.goal]}</Text>
-              <Text style={{ fontSize: 16, color: C.ink }}>每周 {p.days} 天</Text>
-              <Text style={{ fontSize: 16, color: C.ink }}>每次 {p.minutes} 分钟</Text>
-            </View>
-            {demo ? (
+          {demo ? (
+            <View style={{ gap: 6 }}>
+              <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: C.ink }}>{goals[p.goal]}</Text>
+                <Text style={{ fontSize: 16, color: C.ink }}>每周 {p.days} 天</Text>
+                <Text style={{ fontSize: 16, color: C.ink }}>每次 {p.minutes} 分钟</Text>
+              </View>
               <Hint>示例记录仅本次有效。</Hint>
-            ) : (
-              <>
-                <Hint>
-                  {p.experience}　{p.equipment}　{diets[p.diet]}饮食
-                  {progress < 100 ? ` · 完整度 ${progress}%` : ''}
-                </Hint>
-                {!!p.restrictions.length && (
-                  <Hint style={{ color: C.ink }}>受限部位　{p.restrictions.join('、')}</Hint>
-                )}
-                {!!p.allergies.length && (
-                  <Hint style={{ color: C.ink }}>过敏和忌口　{p.allergies.join('、')}</Hint>
-                )}
-              </>
-            )}
-          </View>
+            </View>
+          ) : (
+            <QuickProfileSections />
+          )}
+          {!demo && <DeleteData key="member" member={member} />}
         </Card>
       )}
       {!blocked && !paused && (

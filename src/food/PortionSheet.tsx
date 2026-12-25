@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { X } from 'lucide-react-native';
-import { between, Button, Card, C, fieldStyle, figures, Hint, Link, row, Tap, Title } from '../ui';
+import { StatusBanner } from '../components/ui/StatusBanner';
+import { between, Button, Card, C, fieldStyle, figures, Hint, Link, radius, row, Tap, Title } from '../ui';
 import { Dialog, useDialog } from '../components/Dialog';
 import { useBody } from '../store/body';
 import type { Food } from './library';
@@ -27,7 +28,6 @@ export function PortionSheet({ date, selection, close, saved, fromCoach }: Props
   const food = useBody((s) => s.food);
   const profile = useBody((s) => s.profile);
   const patch = useBody((s) => s.patch);
-  // Keep the submit lock through the shorter exit. Back and cancel use the normal timing.
   const motion = useDialog(close, { submitDuration: 70 });
   const [showSource, setShowSource] = useState(false);
   const { meal, item, index } = selection;
@@ -68,13 +68,19 @@ export function PortionSheet({ date, selection, close, saved, fromCoach }: Props
     setConfirm(undefined);
     setAmount(value.replace(',', '.'));
   }
+  function nudgeGrams(delta: number) {
+    const parsed = Number(amount.replace(',', '.'));
+    const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : (item?.grams ?? 100);
+    const next = Math.min(5000, Math.max(5, Math.round(cur + delta)));
+    choose(String(next));
+  }
 
   return (
-    <Dialog motion={motion}>
+    <Dialog motion={motion} sheet>
       <View style={{ width: '100%', maxWidth: 480, maxHeight: '100%' }}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          style={{ backgroundColor: 'white', borderRadius: 20 }}
+          style={{ backgroundColor: C.surface, borderRadius: radius.lg }}
         >
           <Card>
             <View style={between}>
@@ -99,10 +105,10 @@ export function PortionSheet({ date, selection, close, saved, fromCoach }: Props
                   maxLength={36}
                   onChangeText={(name) => setLabel({ ...label, name })}
                 />
-                <Hint>按包装标签填写每 100 克的营养值。</Hint>
-                <View style={[row, { flexWrap: 'wrap', gap: 12 }]}>
+                <Hint>按包装营养成分表填写每 100 克数值。</Hint>
+                <View style={[row, { flexWrap: 'wrap', gap: 10 }]}>
                   {fields.map(([field, text]) => (
-                    <View key={field} style={{ flexBasis: '46%', flexGrow: 1, gap: 5 }}>
+                    <View key={field} style={{ flexBasis: '46%', flexGrow: 1, gap: 4 }}>
                       <Text style={s.text}>{text}</Text>
                       <TextInput
                         style={fieldStyle}
@@ -119,30 +125,32 @@ export function PortionSheet({ date, selection, close, saved, fromCoach }: Props
                   ))}
                 </View>
                 {Object.values(label).every(Boolean) && !selected && (
-                  <Text style={s.warning}>
-                    请核对名称和数值。每 100 克最多 900 千卡，三项营养素合计不超过 100
-                    克。数字最多保留两位小数。
-                  </Text>
+                  <StatusBanner
+                    tone="danger"
+                    text="请核对名称和数值。每 100 克最多 900 千卡，三项营养素合计不超过 100 克，最多两位小数。"
+                  />
                 )}
               </>
             )}
-            {note && <Text style={s.warning}>{note}。这里仅记录已吃的食物。</Text>}
+            {note && <StatusBanner tone="warning" text={`${note}。这里仅记录已吃的食物。`} />}
             {item && (
               <View style={{ gap: 8 }}>
                 <Hint>
-                  1 {item.unit}约 {item.grams} 克（可食部分）
+                  1 {item.unit}约 {item.grams} 克（可食部）
                 </Hint>
-                <View style={[row, { gap: 8 }]}>
-                  {[0.5, 1, 2].map((m) => {
-                    const active = Number(amount) === m * item.grams;
+                <View style={[row, { gap: 6 }]}>
+                  {[0.5, 1, 1.5, 2].map((m) => {
+                    const targetGrams = Math.round(m * item.grams);
+                    const active = Number(amount) === targetGrams;
                     return (
                       <Tap
                         key={m}
-                        style={[s.choice, active && { backgroundColor: C.pale }]}
+                        haptic="selection"
+                        style={[s.choice, active && { backgroundColor: C.pale, borderColor: C.blue, borderWidth: 1 }]}
                         accessibilityState={{ selected: active }}
-                        onPress={() => choose(String(m * item.grams))}
+                        onPress={() => choose(String(targetGrams))}
                       >
-                        <Text style={[s.text, active && { color: C.blue, fontWeight: '700' }]}>
+                        <Text style={[s.choiceText, active && { color: C.blue, fontWeight: '700' }]}>
                           {m === 0.5 ? '半' : m}
                           {item.unit}
                         </Text>
@@ -152,28 +160,47 @@ export function PortionSheet({ date, selection, close, saved, fromCoach }: Props
                 </View>
               </View>
             )}
-            <View style={[row, { gap: 14 }]}>
-              <Text style={[s.text, { flexShrink: 0 }]}>实际份量</Text>
-              <TextInput
-                style={[fieldStyle, { flex: 1, minWidth: 0, textAlign: 'right' }]}
-                accessibilityLabel="实际份量（克）"
-                value={amount}
-                keyboardType="decimal-pad"
-                onChangeText={choose}
-                selectTextOnFocus
-                maxLength={7}
-              />
-              <Text style={s.text}>克</Text>
+            <View style={{ gap: 8 }}>
+              <View style={[between, { flexWrap: 'wrap', gap: 6 }]}>
+                <Text style={s.text}>实际份量</Text>
+                <View style={[row, { gap: 6 }]}>
+                  {([-20, 20, 50] as const).map((delta) => (
+                    <Tap
+                      key={delta}
+                      haptic="selection"
+                      accessibilityLabel={`份量${delta > 0 ? '加' : '减'}${Math.abs(delta)}克`}
+                      onPress={() => nudgeGrams(delta)}
+                      style={s.nudgeBtn}
+                    >
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: C.blue }}>
+                        {delta > 0 ? `+${delta}g` : `${delta}g`}
+                      </Text>
+                    </Tap>
+                  ))}
+                </View>
+              </View>
+              <View style={[row, { gap: 10 }]}>
+                <TextInput
+                  style={[figures, fieldStyle, { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 20 }]}
+                  accessibilityLabel="实际份量（克）"
+                  value={amount}
+                  keyboardType="decimal-pad"
+                  onChangeText={choose}
+                  selectTextOnFocus
+                  maxLength={7}
+                />
+                <Text style={s.text}>克</Text>
+              </View>
             </View>
             {!validGrams(amount) && (
-              <Text style={s.warning}>份量应大于 0 克，不超过 5000 克，最多保留两位小数。</Text>
+              <StatusBanner tone="danger" text="份量应大于 0 克，不超过 5000 克，最多保留两位小数。" />
             )}
             {macros && (
-              <View style={{ gap: 4 }}>
+              <View style={s.macroCard}>
                 <Text style={s.text}>
-                  这份约 <Text style={[figures, { fontSize: 24 }]}>{macros.kcal}</Text> 千卡
+                  本份约 <Text style={[figures, { fontSize: 24, color: C.blue }]}>{macros.kcal}</Text> 千卡
                 </Text>
-                <View style={[row, { flexWrap: 'wrap', columnGap: 10 }]}>
+                <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
                   <Hint>蛋白质 {macros.protein} 克</Hint>
                   <Hint>碳水 {macros.carbs} 克</Hint>
                   <Hint>脂肪 {macros.fat} 克</Hint>
@@ -187,7 +214,7 @@ export function PortionSheet({ date, selection, close, saved, fromCoach }: Props
                   accessibilityState={{ expanded: showSource }}
                   style={{ minHeight: 36, justifyContent: 'center', alignSelf: 'flex-start' }}
                 >
-                  <Text style={{ color: C.blue, fontSize: 15 }}>
+                  <Text style={{ color: C.blue, fontSize: 14 }}>
                     {showSource ? '收起来源' : '营养数据来源'}
                   </Text>
                 </Tap>
@@ -246,11 +273,27 @@ const s = StyleSheet.create({
   choice: {
     flex: 1,
     backgroundColor: C.bg,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 42,
+    borderRadius: radius.md,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  text: { fontSize: 16, color: C.ink },
-  warning: { fontSize: 15, color: C.red, lineHeight: 23 },
+  choiceText: { fontSize: 15, color: C.ink, fontWeight: '500' },
+  nudgeBtn: {
+    minHeight: 32,
+    minWidth: 48,
+    paddingHorizontal: 8,
+    borderRadius: radius.sm,
+    backgroundColor: C.pale,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  macroCard: {
+    gap: 4,
+    padding: 12,
+    borderRadius: radius.md,
+    backgroundColor: C.bg,
+  },
+  text: { fontSize: 16, color: C.ink, fontWeight: '600' },
+  warning: { fontSize: 15, color: C.red, lineHeight: 22, fontWeight: '600' },
 });
