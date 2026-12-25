@@ -167,7 +167,7 @@ test('切换家人后不沿用趋势页码、测量记录或教练回答', async
   await tap(p, '添加家人');
   await tap(p, '同意并继续');
   await p.getByLabel('称呼').fill('小乙');
-  for (let i = 0; i < 4; i++) await tap(p, '下一步');
+  for (let i = 0; i < 6; i++) await tap(p, '下一步');
   await tap(p, '完成家人建档');
   await tab(p, '身体');
   await expect(p.getByLabel('测量记录页码')).toHaveCount(0);

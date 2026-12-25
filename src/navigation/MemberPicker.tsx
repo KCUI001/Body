@@ -113,10 +113,13 @@ export function MemberPicker({ setup, profile = false }: { setup: () => void; pr
   const openTab = React.useContext(OpenTab);
   useEffect(() => {
     if (profile || !session || Platform.OS !== 'web') return;
-    const frame = requestAnimationFrame(() => {
-      if (document.activeElement === document.body) anchor.current?.focus();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled && document.activeElement === document.body) anchor.current?.focus();
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelled = true;
+    };
   }, [profile, session]);
   const close = useCallback(() => {
     setOpen(false);
@@ -457,7 +460,7 @@ const s = StyleSheet.create({
   explanation: { fontSize: 13, color: C.popoverMuted, paddingVertical: 12 },
   memberName: {
     color: C.onPrimary,
-    fontSize: 16,
+    fontSize: 17,
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',

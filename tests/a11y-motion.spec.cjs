@@ -122,6 +122,8 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
     await name.fill('虚构小禾');
     await expect(name).toHaveCSS('font-size', originalFont * 2 + 'px');
     await button(page, '女').click();
+    await button(page, '下一步').click();
+    await enlargeText(page);
     await input(page, '年龄').fill('31');
     await input(page, '身高').fill('165');
     await input(page, '体重').fill('60');
@@ -129,7 +131,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
     await page.reload();
     await button(page, '继续填写').click();
     await enlargeText(page);
-    for (let i = 0; i < 3; i++) await button(page, '下一步').click();
+    for (let i = 0; i < 4; i++) await button(page, '下一步').click();
     await button(page, '生成我的计划').click();
 
     const member = button(page, '切换档案，当前为虚构小禾');

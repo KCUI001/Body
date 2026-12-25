@@ -92,7 +92,7 @@ const Training = React.memo(function Training({
   const primary = now && !t.rest && !ended;
   const inline = primary && !enlarged;
   return (
-    <Card elevated style={[inline && between, { gap: 8, padding: small ? 14 : 18 }]}>
+    <Card elevated style={[inline && between, { gap: 8, padding: small ? 12 : 18 }]}>
       <View style={[{ gap: 3 }, inline && { flex: 1, minWidth: 0 }]}>
         {ended && (
           <Text style={[s.meta, { color: t.completed ? C.green : C.red, fontWeight: '600' }]}>
@@ -109,8 +109,10 @@ const Training = React.memo(function Training({
             </Text>
           )}
         </View>
-        {t.rest && t.title !== '休息日' && (
-          <Text style={[s.meta, paused && { color: C.red }]}>{t.note}</Text>
+        {t.rest && (
+          <Text style={[s.meta, paused && { color: C.red }]}>
+            {t.title === '休息日' ? '给身体一点恢复时间。' : t.note}
+          </Text>
         )}
         {t.stopped && <Text style={[s.meta, { color: C.red }]}>{t.note}</Text>}
       </View>
@@ -139,13 +141,21 @@ function MealShortcut({
   currentDay,
   eat,
   onPhotoMeal,
-  rest: _rest,
+  rest,
 }: Day & Pick<Props, 'eat' | 'onPhotoMeal'> & { rest: boolean }) {
-  const [choice, choose] = useState<Meal>();
+  const food = useBody((s) => s.food);
+  const profile = useBody((s) => s.profile);
+  const [picked, setPicked] = useState<{ date: string; meal: Meal }>();
   const hour = new Date().getHours();
+  const choice = picked?.date === date ? picked.meal : undefined;
   const meal = choice ?? (hour < 11 ? '早餐' : hour < 17 ? '午餐' : '晚餐');
+  const choose = (nextMeal: Meal) => setPicked({ date, meal: nextMeal });
+  const eaten = totals(food, date).kcal;
+  const target = targetsFor(profile, rest);
+  const remaining = target ? target.kcal - eaten : null;
+  const format = (kcal: number) => kcal.toLocaleString('en-US');
   return (
-    <Card style={{ gap: 10, padding: 14 }}>
+    <Card style={{ gap: 6, padding: 12 }}>
       <View style={[between, { gap: 8 }]}>
         <Text accessibilityRole="header" style={s.heading}>
           {date === currentDay ? '记这一餐' : '补记这一餐'}
@@ -157,12 +167,18 @@ function MealShortcut({
             onPress={() => onPhotoMeal(meal)}
             style={s.cameraPill}
           >
-            <Camera size={16} color={C.blue} />
-            <Text style={{ color: C.blue, fontSize: 14, fontWeight: '700' }}>拍照 / 扫码</Text>
+            <Camera size={15} color={C.blue} />
+            <Text style={{ color: C.blue, fontSize: 13, fontWeight: '700' }}>拍照 / 扫码</Text>
           </Tap>
         )}
       </View>
-      <View style={[row, { flexWrap: 'wrap', gap: 6 }]}>
+      <Text style={s.meta}>
+        已摄入 {format(eaten)}{'\u00a0'}千卡
+        {remaining === null
+          ? ' · 暂无营养目标'
+          : ' · ' + (remaining < 0 ? '超出 ' : '还可摄入 ') + format(Math.abs(remaining)) + '\u00a0千卡'}
+      </Text>
+      <View style={[row, { flexWrap: 'wrap', gap: 4 }]}>
         {meals.map((option) => {
           const active = meal === option;
           return (
@@ -188,16 +204,22 @@ function MealShortcut({
 }
 
 function QuickWeight({ date, currentDay }: Day) {
-  const [measuring, measure] = useState(false);
+  const [measuringDate, setMeasuringDate] = useState<string | null>(null);
   if (date > currentDay) return null;
+  const measuring = measuringDate === date;
   return (
     <View>
-      <Tap haptic="light" style={s.quick} onPress={() => measure(true)}>
+      <Tap haptic="light" style={s.quick} onPress={() => setMeasuringDate(date)}>
         <Scale size={18} color={C.blue} />
         <Text style={s.quickText}>记体重</Text>
       </Tap>
       {measuring && (
-        <MeasurementEditor initial={date} quickWeight close={() => measure(false)} saved={() => measure(false)} />
+        <MeasurementEditor
+          initial={date}
+          quickWeight
+          close={() => setMeasuringDate(null)}
+          saved={() => setMeasuringDate(null)}
+        />
       )}
     </View>
   );
@@ -237,24 +259,22 @@ const Nutrition = React.memo(function Nutrition({
           <Link label="饮食详情" arrow onPress={() => eat()} />
         </View>
         {remaining !== null ? (
-          <View style={{ gap: 2 }}>
-            <Text style={s.meta}>{remaining < 0 ? '超出' : '还可摄入'}</Text>
-            <Text style={s.meta}>
-              <Text
-                style={[
-                  figures,
-                  {
-                    fontSize: tiny ? 28 : 34,
-                    lineHeight: tiny ? 36 : 42,
-                    color: remaining < 0 ? C.red : C.blue,
-                  },
-                ]}
-              >
-                {Math.abs(remaining).toLocaleString('en-US')}
-              </Text>
-              {'\u00a0'}千卡
+          <Text style={s.meta}>
+            {remaining < 0 ? '超出' : '还可摄入'}{' '}
+            <Text
+              style={[
+                figures,
+                {
+                  fontSize: tiny ? 28 : 34,
+                  lineHeight: tiny ? 36 : 42,
+                  color: remaining < 0 ? C.red : C.blue,
+                },
+              ]}
+            >
+              {Math.abs(remaining).toLocaleString('en-US')}
             </Text>
-          </View>
+            {'\u00a0'}千卡
+          </Text>
         ) : (
           <Hint>暂无营养目标，仅显示实际摄入。</Hint>
         )}
@@ -588,10 +608,10 @@ export default function TodayScreen(props: Props) {
   const actions = (
     <>
       {date <= currentDay && (
-        <MealShortcut key={date} {...day} eat={eat} onPhotoMeal={onPhotoMeal} rest={session.rest} />
+        <MealShortcut {...day} eat={eat} onPhotoMeal={onPhotoMeal} rest={session.rest} />
       )}
       <Training {...day} train={train} session={session} />
-      <QuickWeight key={date} {...day} />
+      <QuickWeight {...day} />
     </>
   );
   if (!wide)

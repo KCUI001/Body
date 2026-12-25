@@ -84,7 +84,8 @@ for (const allergy of ['牛奶', '']) {
     async ({ page: p }) => {
       await tap(p, '示例 · 建档');
       await tap(p, '同意并继续');
-      for (let step = 0; step < 4; step++) await tap(p, '跳过这一步');
+      await tap(p, '下一步');
+      for (let step = 0; step < 5; step++) await tap(p, '跳过这一步');
       if (allergy) await p.getByLabel('过敏和忌口').fill(allergy);
       await tap(p, '生成我的计划');
       await p.getByRole('tab', { name: '饮食' }).click();
@@ -191,7 +192,8 @@ test('过午夜后旧替换按钮失效，不改写昨天的课程', async ({ pa
 test('个人档案里的忌口不直接采纳，缺资料不估目标，暂停后无教练入口', async ({ page: p }) => {
   await tap(p, '示例 · 建档');
   await tap(p, '同意并继续');
-  for (let step = 0; step < 4; step++) await tap(p, '跳过这一步');
+  await tap(p, '下一步');
+  for (let step = 0; step < 5; step++) await tap(p, '跳过这一步');
   await p.getByLabel('过敏和忌口').fill('牛奶');
   await tap(p, '生成我的计划');
   await p.getByRole('tab', { name: '饮食' }).click();

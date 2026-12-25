@@ -373,16 +373,26 @@ function IdentityEntry() {
   );
 }
 
-function AnimatedSwitchThumb({ checked }: { checked: boolean }) {
-  const { reduced } = useContext(Motion);
+function MovingThumb({ checked }: { checked: boolean }) {
   const offset = useSharedValue(checked ? 18 : 0);
   useEffect(() => {
-    const target = checked ? 18 : 0;
-    offset.value = reduced ? target : withTiming(target, { duration: DURATION.fast, easing: EASE_OUT_R });
-  }, [checked, offset, reduced]);
+    offset.value = withTiming(checked ? 18 : 0, { duration: DURATION.fast, easing: EASE_OUT_R });
+  }, [checked, offset]);
   const thumbStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: offset.value }],
   }));
+  return (
+    <Animated.View
+      style={[
+        { width: 20, height: 20, borderRadius: radius.full, backgroundColor: C.surface },
+        thumbStyle,
+      ]}
+    />
+  );
+}
+
+function AnimatedSwitchThumb({ checked }: { checked: boolean }) {
+  const { reduced } = useContext(Motion);
   return (
     <View
       style={{
@@ -394,12 +404,19 @@ function AnimatedSwitchThumb({ checked }: { checked: boolean }) {
         backgroundColor: checked ? C.blue : C.muted,
       }}
     >
-      <Animated.View
-        style={[
-          { width: 20, height: 20, borderRadius: radius.full, backgroundColor: C.surface },
-          thumbStyle,
-        ]}
-      />
+      {reduced ? (
+        <View
+          style={{
+            width: 20,
+            height: 20,
+            borderRadius: radius.full,
+            backgroundColor: C.surface,
+            transform: [{ translateX: checked ? 18 : 0 }],
+          }}
+        />
+      ) : (
+        <MovingThumb checked={checked} />
+      )}
     </View>
   );
 }

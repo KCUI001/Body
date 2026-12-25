@@ -306,6 +306,7 @@ export function TabPane({
   const rootY = useRef(0);
   const subY = useRef(0);
   const prevSubKey = useRef(subKey);
+  const prevDate = useRef(page.date);
 
   const bind = useCallback(
     (node: ScrollView | null) => {
@@ -336,6 +337,16 @@ export function TabPane({
     rootY.current = 0;
     subY.current = 0;
   }, [currentDay, safety, page.resetKey]);
+
+  // Switching the selected calendar day on Today updates the top hero cards, so bring Today to top.
+  useLayoutEffect(() => {
+    const dateChanged = prevDate.current !== page.date;
+    prevDate.current = page.date;
+    if (name === '今日' && !inSub && dateChanged) {
+      rootY.current = 0;
+      if (active) panes.current[name]?.scrollTo({ y: 0, animated: false });
+    }
+  }, [active, inSub, name, page.date, panes]);
 
   // Only reset subY when entering a new subpage. Root actions (changing date, toggling items)
   // preserve rootY so the user never experiences unexpected jumps to y = 0.

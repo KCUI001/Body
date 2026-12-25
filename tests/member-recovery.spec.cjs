@@ -18,7 +18,7 @@ async function setup(p) {
   await press(p, '继续填写');
   await press(p, '同意并继续');
   await p.getByLabel('称呼', { exact: true }).fill('虚构甲');
-  for (let step = 0; step < 4; step++) await press(p, '下一步');
+  for (let step = 0; step < 6; step++) await press(p, '下一步');
 }
 
 function verifyFirst(data) {
@@ -191,8 +191,9 @@ test('A1 返修 • 草稿已删但无法读回时只提示核对，旧窗口不
   await expect(page.getByText('核对旧版档案')).toBeVisible();
   expect(await raw(page)).toEqual(seed);
   await press(page, '同意并继续');
-  await expect(page.getByLabel('年龄', { exact: true })).toHaveValue('34');
   await expect(page.getByLabel('称呼', { exact: true })).toHaveValue('');
+  await press(page, '下一步');
+  await expect(page.getByLabel('年龄', { exact: true })).toHaveValue('34');
 });
 
 async function family(page, switchBack = true) {
@@ -202,8 +203,9 @@ async function family(page, switchBack = true) {
   await press(page, '添加家人');
   await press(page, '同意并继续');
   await page.getByLabel('称呼', { exact: true }).fill('虚构乙');
+  await press(page, '下一步');
   await page.getByLabel('体重', { exact: true }).fill('62');
-  for (let step = 0; step < 4; step++) await press(page, '下一步');
+  for (let step = 0; step < 5; step++) await press(page, '下一步');
   await press(page, '完成家人建档');
   if (!switchBack) return active(page, '虚构乙');
   await press(page, '切换档案，当前为虚构乙');
@@ -1508,7 +1510,7 @@ for (const operation of ['切换成员', '删除后同 ID 重建', '暂停后重
       }
       await press(page, '同意并继续');
       await page.getByLabel('称呼', { exact: true }).fill('虚构乙');
-      for (let n = 0; n < 4; n++) await press(page, '下一步');
+      for (let n = 0; n < 6; n++) await press(page, '下一步');
       await press(page, adding ? '完成家人建档' : '生成我的计划');
       await active(page, '虚构乙');
     }

@@ -14,7 +14,7 @@ async function doubleFont(locator) {
   });
 }
 async function finish(p, action) {
-  for (let i = 0; i < 4; i++) await press(p, '下一步');
+  for (let i = 0; i < 6; i++) await press(p, '下一步');
   await press(p, action);
   await expect(trigger(p)).toBeVisible();
 }

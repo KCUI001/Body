@@ -23,10 +23,11 @@ async function create(p, name = '甲') {
   await press(p, '同意并继续');
   await input(p, '称呼').fill(name);
   await press(p, '女');
+  await press(p, '下一步');
   await input(p, '年龄').fill('30');
   await input(p, '身高').fill('168');
   await input(p, '体重').fill('60');
-  for (let i = 0; i < 4; i++) await press(p, '下一步');
+  for (let i = 0; i < 5; i++) await press(p, '下一步');
   await press(p, name === '甲' ? '生成我的计划' : '完成家人建档');
   await member(p, name);
 }
@@ -161,6 +162,7 @@ test('双成员、暂停、训练组、餐次与修改中草稿在十轮预览�
     await press(p, '头像，薄荷发带');
     await expect(button(p, '头像，薄荷发带')).toHaveAttribute('aria-selected', 'true');
     await input(p, '称呼').fill('虚构' + i);
+    await press(p, '下一步');
     await input(p, '年龄').fill('999');
     await press(p, '下一步');
     await expect(p.getByRole('alert')).toContainText('请核对年龄');
@@ -171,6 +173,7 @@ test('双成员、暂停、训练组、餐次与修改中草稿在十轮预览�
     await press(p, '增肌');
     await press(p, '下一步');
     await press(p, '25');
+    await press(p, '下一步');
     await press(p, '下一步');
     await press(p, '膝');
     await press(p, '下一步');

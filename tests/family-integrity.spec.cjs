@@ -14,8 +14,9 @@ async function setup(p, name, adding = false, weight = '') {
   }
   await press(p, '同意并继续');
   await nameField(p).fill(name);
+  await press(p, '下一步');
   if (weight) await p.getByLabel('体重', { exact: true }).fill(weight);
-  for (let i = 0; i < 4; i++) await press(p, '下一步');
+  for (let i = 0; i < 5; i++) await press(p, '下一步');
   await press(p, adding ? '完成家人建档' : '生成我的计划');
   await active(p, name);
 }
@@ -634,7 +635,7 @@ test('新增档案输入后和打卡后立即刷新都能恢复最后一次修�
   await nameField(page).pressSequentially('12345');
   await page.reload();
   await expect(nameField(page)).toHaveValue('新成员12345');
-  for (let i = 0; i < 4; i++) await press(page, '下一步');
+  for (let i = 0; i < 6; i++) await press(page, '下一步');
   await press(page, '完成家人建档');
   await active(page, '新成员12345');
   await water(page).click();
@@ -668,8 +669,9 @@ for (const locks of [true, false]) {
         ['体重', '62.5'],
         ['过敏和忌口', 'milk, egg;'],
       ]) {
+        if (label === '年龄') await press(page, '下一步');
         if (label === '过敏和忌口') {
-          for (let i = 0; i < 4; i++) await press(page, '下一步');
+          for (let i = 0; i < 5; i++) await press(page, '下一步');
         }
         const input = page.getByLabel(label, { exact: true });
         await input.fill('');

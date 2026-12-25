@@ -59,7 +59,7 @@ export function NumberStepper({
               <Tap
                 key={delta}
                 feedback="scale"
-                accessibilityLabel={`${label}${delta > 0 ? '加' : '减'}${Math.abs(delta)}${unit}`}
+                accessibilityLabel={`${delta > 0 ? '快加' : '快减'} ${Math.abs(delta)} ${unit}`}
                 onPress={() => nudge(delta)}
                 style={s.quickPill}
               >
@@ -73,7 +73,7 @@ export function NumberStepper({
       </View>
       <View style={s.controlRow}>
         <Tap
-          accessibilityLabel={`减少${label}`}
+          accessibilityLabel={`减 ${step} ${unit}`}
           onPress={() => nudge(-step)}
           style={s.stepBtn}
         >
@@ -87,7 +87,7 @@ export function NumberStepper({
             placeholder={placeholder}
             placeholderTextColor={colors.muted}
             keyboardType={decimals > 0 ? 'decimal-pad' : 'number-pad'}
-            maxLength={decimals > 0 ? 6 : 4}
+            maxLength={6}
             selectTextOnFocus
             onChangeText={(raw) => onChange(raw.replace(',', '.'))}
             onBlur={onBlur}
@@ -96,7 +96,7 @@ export function NumberStepper({
           <Text style={s.unit}>{unit}</Text>
         </View>
         <Tap
-          accessibilityLabel={`增加${label}`}
+          accessibilityLabel={`加 ${step} ${unit}`}
           onPress={() => nudge(step)}
           style={s.stepBtn}
         >

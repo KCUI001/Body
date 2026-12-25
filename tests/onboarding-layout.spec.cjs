@@ -19,6 +19,7 @@ test('390×844 默认字号训练条件页首屏完整露出下一步', async ({
   await start(page);
   await next(page).click();
   await next(page).click();
+  await next(page).click();
   await expect(page.getByText('每周天数', { exact: true })).toBeVisible();
   await expect(button(page, '更多设置')).toHaveAttribute('aria-expanded', 'false');
   await expect(next(page)).toBeInViewport({ ratio: 1 });
@@ -71,6 +72,7 @@ for (const scale of [100, 200]) {
   test('320×568 ' + scale + '% 字号下可填写、读错误、展开场地和继续', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await start(page);
+    await next(page).click();
     const scaleText = async () => {
       if (scale === 200) await doubleFont(page);
     };
@@ -92,12 +94,15 @@ for (const scale of [100, 200]) {
     await scaleText();
     if (scale === 200)
       await expect(page.getByText('每周天数', { exact: true })).toHaveCSS('font-size', '32px');
-    await reachable(button(page, '健身房器械'));
-    await button(page, '健身房器械').click();
     await button(page, '更多设置').click();
     await scaleText();
     await reachable(button(page, '户外'));
     await button(page, '户外').click();
+    await reachable(next(page));
+    await next(page).click();
+    await scaleText();
+    await reachable(button(page, '健身房器械'));
+    await button(page, '健身房器械').click();
     await reachable(next(page));
     await next(page).click();
     await expect(page.getByText('哪些部位需要保护？')).toBeVisible();

@@ -159,15 +159,17 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   return (
     <View style={s.stack}>
       {setKey && current && (
-        <Card elevated style={{ padding: compact ? 14 : 18, gap: compact ? 8 : 12 }}>
+        <Card elevated style={{ padding: compact ? 12 : 18, gap: compact ? 6 : 12 }}>
           <View style={[between, s.wrap]}>
-            <Title style={{ fontSize: 24, lineHeight: 32, flexShrink: 1 }}>{current.exercise.name}</Title>
+            <Title style={{ fontSize: compact ? 22 : 24, lineHeight: compact ? 28 : 32, flexShrink: 1 }}>
+              {current.exercise.name}
+            </Title>
             <Tap haptic="warning" onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 44 }]}>
               <ShieldAlert size={17} color={C.red} />
               <Text style={s.alert}>疼痛或不适</Text>
             </Tap>
           </View>
-          <View style={{ gap: 6 }}>
+          <View style={{ gap: compact ? 4 : 6 }}>
             <View style={[between, s.wrap]}>
               <Text style={s.blue}>
                 第 {current.index + 1} / {current.exercise.sets} 组
@@ -182,6 +184,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
                 return (
                   <AnimatedProgressBar
                     key={x.name}
+                    height={compact ? 6 : 8}
                     fraction={count / Math.max(1, x.sets)}
                     trackColor={C.line}
                     style={{ flex: x.sets }}
@@ -279,6 +282,8 @@ function SetEditor({
   onUndo: () => void;
   onEnd?: (input: SetInput) => void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const stackInputs = fontScale > 1.25;
   const [now, setNow] = useState(Date.now);
   const [reps, setReps] = useState(initial?.reps ?? String(x.reps));
   const [kg, setKg] = useState(initial?.kg ?? String(previousKg));
@@ -366,8 +371,8 @@ function SetEditor({
       )}
       {!resting && (
         <>
-          <View style={[row, { flexWrap: 'wrap', alignItems: 'flex-start', gap: 10 }]}>
-            <View style={s.field}>
+          <View style={[row, { flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }]}>
+            <View style={[s.field, stackInputs && { flexBasis: '100%' }]}>
               <Hint>{x.unit === '次' ? '实际次数' : '实际秒数'}</Hint>
               <View style={s.stepperBox}>
                 <Tap
@@ -397,7 +402,7 @@ function SetEditor({
               </View>
             </View>
             {x.unit === '次' && (
-              <View style={s.field}>
+              <View style={[s.field, stackInputs && { flexBasis: '100%' }]}>
                 <Hint>总负重（kg）</Hint>
                 <View style={s.stepperBox}>
                   <Tap
@@ -587,17 +592,17 @@ const s = StyleSheet.create({
     borderRadius: radius.md,
   },
   entry: { borderTopWidth: 1, borderColor: C.line, gap: 8, paddingTop: 12 },
-  field: { flexGrow: 1, flexBasis: 136, minWidth: 0, gap: 6 },
+  field: { flexGrow: 1, flexBasis: 116, minWidth: 0, gap: 4 },
   stepperBox: {
     ...row,
     backgroundColor: C.bg,
     borderRadius: radius.md,
-    paddingHorizontal: 4,
-    gap: 2,
+    paddingHorizontal: 0,
+    gap: 0,
   },
   miniStep: {
-    width: 38,
-    minWidth: 38,
+    width: 34,
+    minWidth: 34,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
@@ -606,10 +611,12 @@ const s = StyleSheet.create({
   value: {
     ...fieldStyle,
     flex: 1,
+    minHeight: 44,
+    paddingVertical: 6,
     textAlign: 'center',
-    paddingHorizontal: 4,
-    fontSize: 22,
-    lineHeight: 28,
+    paddingHorizontal: 2,
+    fontSize: 20,
+    lineHeight: 26,
     backgroundColor: 'transparent',
   },
 });

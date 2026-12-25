@@ -17,17 +17,19 @@ test('建档、断点续填、训练反馈、导出和删除', async ({ page: p 
   await press(p, '同意并继续');
   await enter(p, '称呼', '小夏');
   await press(p, '女');
+  await press(p, '下一步');
   await enter(p, '年龄', '30');
   await enter(p, '身高', '169');
   await enter(p, '体重', '62.5');
   await press(p, '下一步');
   await press(p, '增肌');
   await press(p, '下一步');
-  await see(p, '你通常怎样训练？');
+  await see(p, '每周能抽出多少时间？');
   await p.reload();
   await press(p, '继续填写');
-  await see(p, '你通常怎样训练？');
+  await see(p, '每周能抽出多少时间？');
   await press(p, '25');
+  await press(p, '下一步');
   await press(p, '下一步');
   await press(p, '下一步');
   await enter(p, '过敏和忌口', '花生');
@@ -111,11 +113,12 @@ test('训练中遇到疼痛，立即停止，严重情况持续拦截', async ({
 test('校验建档数据，保留通用计划和隐私开关', async ({ page: p }) => {
   await press(p, '示例 · 建档');
   await press(p, '同意并继续');
+  await press(p, '下一步');
   await enter(p, '身高', '999');
   await press(p, '下一步');
   await expect(p.getByText(/请核对身高/)).toBeVisible();
   await enter(p, '身高', '');
-  for (let i = 0; i < 5; i++) await press(p, '跳过这一步');
+  for (let i = 0; i < 6; i++) await press(p, '跳过这一步');
   await expect(p.getByText(/待补充/)).toBeVisible();
   await expect(p.getByText(/还可摄入/)).toHaveCount(0);
   await tab(p, '我的');
@@ -148,8 +151,9 @@ test('旧版档案回填，未成年人不生成饮食和训练目标', async ({
   await p.reload();
   await press(p, '继续填写');
   await press(p, '同意并继续');
+  await press(p, '下一步');
   await expect(p.getByLabel('年龄')).toHaveValue('16');
-  for (let i = 0; i < 4; i++) await press(p, '下一步');
+  for (let i = 0; i < 5; i++) await press(p, '下一步');
   await press(p, '生成我的计划');
   await see(p, '已暂停训练和饮食建议');
   await p.reload();

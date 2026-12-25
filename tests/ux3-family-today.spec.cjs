@@ -10,6 +10,7 @@ async function saveProfile(page, name, submit) {
   await press(page, '同意并继续');
   await page.getByLabel('称呼', { exact: true }).fill(name);
   await press(page, '女');
+  await press(page, '下一步');
   for (const [field, value] of [
     ['年龄', '32'],
     ['身高', '165'],
@@ -17,7 +18,7 @@ async function saveProfile(page, name, submit) {
   ]) {
     await page.getByLabel(field, { exact: true }).fill(value);
   }
-  for (let i = 0; i < 4; i++) await press(page, '下一步');
+  for (let i = 0; i < 5; i++) await press(page, '下一步');
   await press(page, submit);
 }
 

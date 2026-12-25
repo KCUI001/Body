@@ -13,10 +13,11 @@ async function create(p) {
   await button(p, '同意并继续').click();
   await p.getByLabel('称呼').fill('虚构小禾');
   await button(p, '女').click();
+  await button(p, '下一步').click();
   await p.getByLabel('年龄').fill('31');
   await p.getByLabel('身高').fill('165');
   await p.getByLabel('体重').fill('60');
-  for (let i = 0; i < 4; i++) await button(p, '下一步').click();
+  for (let i = 0; i < 5; i++) await button(p, '下一步').click();
   await p.getByLabel('过敏和忌口').fill('牛奶');
   await button(p, '生成我的计划').click();
   await diet(p);

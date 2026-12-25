@@ -239,6 +239,7 @@ function SectionSheet({ section, close }: { section: SectionId; close: () => voi
                   unit={range.height[2]}
                   min={range.height[0]}
                   max={range.height[1]}
+                  decimals={1}
                   defaultSeed={168}
                 />
                 <NumberStepper

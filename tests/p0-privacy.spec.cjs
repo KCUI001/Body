@@ -31,6 +31,7 @@ test('A1 • 取消不改原件与草稿，只删已存草稿后立即和重启�
   await legacyWelcome(page);
   await press(page, '继续填写');
   await press(page, '同意并继续');
+  await press(page, '下一步');
   await page.getByLabel('年龄', { exact: true }).fill('37');
   await page.reload();
   await press(page, '先看示例');
@@ -58,6 +59,7 @@ test('A1 • 取消不改原件与草稿，只删已存草稿后立即和重启�
   await expect(page.getByText('核对旧版档案')).toBeVisible();
   expect(await stored(page)).toEqual(original);
   await press(page, '同意并继续');
+  await press(page, '下一步');
   await expect(page.getByLabel('年龄', { exact: true })).toHaveValue('29');
 });
 
@@ -65,6 +67,7 @@ test('A1 • 同一窗口保存草稿后删除失败可重试，重新同意后�
   await legacyWelcome(page);
   await press(page, '继续填写');
   await press(page, '同意并继续');
+  await press(page, '下一步');
   await page.getByLabel('年龄', { exact: true }).fill('37');
   await page.getByRole('button', { name: '返回', exact: true }).click();
   await press(page, '先看示例');
@@ -87,6 +90,7 @@ test('A1 • 同一窗口保存草稿后删除失败可重试，重新同意后�
   expect(await stored(page)).toEqual(original);
   await press(page, '继续填写');
   await press(page, '同意并继续');
+  await press(page, '下一步');
   await expect(page.getByLabel('年龄', { exact: true })).toHaveValue('29');
   const resumed = await stored(page);
   expect(resumed).toMatchObject(original);
@@ -111,7 +115,8 @@ test('F7-3 • 暂停本机档案仍可导出删除，区分未接入的系统�
   await openDemo(page);
   await press(page, '示例 · 建档');
   await press(page, '同意并继续');
-  for (let i = 0; i < 5; i++) await press(page, '跳过这一步');
+  await press(page, '下一步');
+  for (let i = 0; i < 6; i++) await press(page, '跳过这一步');
   await profile(page);
   await page.getByLabel('使用本机健康档案').click();
   await expect(page.getByText(/仍可导出或删除/)).toBeVisible();
@@ -121,7 +126,7 @@ test('F7-3 • 暂停本机档案仍可导出删除，区分未接入的系统�
   const access = page.getByLabel('查看系统权限');
   await expect(access).toHaveText('系统权限');
   await access.click();
-  for (const phrase of ['不读取设备数据', '不调用相机', '不发送系统通知']) {
+  for (const phrase of ['不读取设备数据', '拍照或扫码记餐时按需申请', '不发送系统通知']) {
     await expect(page.getByText(new RegExp(phrase))).toBeVisible();
   }
   await expect(access).toHaveAttribute('aria-expanded', 'true');

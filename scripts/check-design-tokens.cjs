@@ -14,7 +14,7 @@ const exemptFiles = new Set([
   path.join('metrics', 'Trend.tsx'),
 ]);
 
-const allowedFontSizes = new Set([12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 30, 32, 34, 36]);
+const allowedFontSizes = new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 30, 32, 34, 36]);
 const allowedRadii = new Set([0, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 999, 9999]);
 
 function walk(dir, list = []) {

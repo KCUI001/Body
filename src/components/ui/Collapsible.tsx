@@ -9,6 +9,24 @@ import { Motion } from '../Motion';
 import { Dialog, useDialog } from '../Dialog';
 import { Button, Card, Tap, Title, between, row } from '../../ui';
 
+function AnimatedChevron({ open, color }: { open: boolean; color: string }) {
+  const rotation = useSharedValue(open ? 180 : 0);
+
+  useEffect(() => {
+    rotation.value = withTiming(open ? 180 : 0, { duration: DURATION.fast, easing: EASE_OUT_R });
+  }, [open, rotation]);
+
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  return (
+    <Animated.View style={iconStyle}>
+      <ChevronDown size={18} color={color} />
+    </Animated.View>
+  );
+}
+
 export function Collapsible({
   label,
   open,
@@ -27,19 +45,7 @@ export function Collapsible({
   style?: StyleProp<ViewStyle>;
 }) {
   const { reduced } = useContext(Motion);
-  const rotation = useSharedValue(open ? 180 : 0);
-
-  useEffect(() => {
-    rotation.value = reduced
-      ? open
-        ? 180
-        : 0
-      : withTiming(open ? 180 : 0, { duration: DURATION.fast, easing: EASE_OUT_R });
-  }, [open, reduced, rotation]);
-
-  const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-  }));
+  const iconColor = accent ? colors.blue : colors.muted;
 
   return (
     <View style={style}>
@@ -53,9 +59,13 @@ export function Collapsible({
         style={[between, { minHeight: 44, gap: 8 }]}
       >
         <Text style={[s.title, accent && { color: colors.blue }]}>{label}</Text>
-        <Animated.View style={iconStyle}>
-          <ChevronDown size={18} color={accent ? colors.blue : colors.muted} />
-        </Animated.View>
+        {reduced ? (
+          <View style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }}>
+            <ChevronDown size={18} color={iconColor} />
+          </View>
+        ) : (
+          <AnimatedChevron open={open} color={iconColor} />
+        )}
       </Tap>
       {open && <View style={{ gap: 8, paddingTop: 4 }}>{children}</View>}
     </View>

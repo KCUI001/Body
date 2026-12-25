@@ -65,7 +65,7 @@ for (const width of [320, 1200]) {
 async function create(page, name) {
   await press(page, '同意并继续');
   await page.getByLabel('称呼').fill(name);
-  for (let i = 0; i < 4; i++) await press(page, '下一步');
+  for (let i = 0; i < 6; i++) await press(page, '下一步');
   await press(page, name === '小甲' ? '生成我的计划' : '完成家人建档');
   await expect(page.getByLabel('切换档案，当前为' + name)).toBeVisible();
 }

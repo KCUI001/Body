@@ -8,23 +8,23 @@ const press = (page, name) => button(page, name).click();
 const tab = (page, name) => page.getByRole('tab', { name, exact: true }).click();
 const scroll = (page, name) => page.getByTestId('scroll-' + name);
 
-test('跨页记餐返回直达原页并保留滚动高度，原页切日期不跳回顶部', async ({ page }) => {
+test('跨页记餐返回直达原页并保留滚动高度，页内打卡与展开不跳回顶部', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-14T12:30:00+08:00') });
   await openDemo(page);
 
-  // Scroll TodayScreen down significantly
-  const savedY = await scroll(page, '今日').evaluate((el) => {
-    el.scrollTop = 260;
+  // Scroll TodayScreen down significantly so Habits & Meal bowls are in view
+  await scroll(page, '今日').evaluate((el) => {
+    el.scrollTop = 320;
     el.dispatchEvent(new Event('scroll'));
-    return el.scrollTop;
   });
-  expect(savedY).toBeGreaterThan(100);
 
-  // Switching date on TodayScreen root must NOT reset scroll to 0
-  await page.getByLabel(/12月15日/).click();
-  expect(await scroll(page, '今日').evaluate((el) => el.scrollTop)).toBe(savedY);
-  await press(page, '回到今天');
-  expect(await scroll(page, '今日').evaluate((el) => el.scrollTop)).toBe(savedY);
+  // Toggling habits or expanding history on TodayScreen must NOT jump scroll back to y = 0
+  await page.getByRole('checkbox', { name: '饮水' }).click();
+  expect(await scroll(page, '今日').evaluate((el) => el.scrollTop)).toBeGreaterThan(150);
+
+  // Record exact scroll position right before cross-tab subpage jump
+  const savedY = await scroll(page, '今日').evaluate((el) => el.scrollTop);
+  expect(savedY).toBeGreaterThan(150);
 
   // Jump from TodayScreen -> Food subpage, then hit top-left Back: must return directly to TodayScreen at savedY!
   await press(page, '记录晚餐');
@@ -46,11 +46,11 @@ test('七步微向导步进建档、分组单抽屉秒改档案与单焦点记�
   await press(page, '下一步');
 
   // Step 2/7: Body metrics with interactive NumberStepper
-  await press(page, '增加年龄'); // seeds from 28 -> 29
+  await press(page, '加 1 岁'); // seeds from 28 -> 29
   await expect(page.getByLabel('年龄', { exact: true })).toHaveValue('29');
   await page.getByLabel('身高', { exact: true }).fill('176');
   await page.getByLabel('体重', { exact: true }).fill('70');
-  await press(page, '体重加1kg');
+  await press(page, '快加 1 kg');
   await expect(page.getByLabel('体重', { exact: true })).toHaveValue('71');
   await press(page, '下一步');
 

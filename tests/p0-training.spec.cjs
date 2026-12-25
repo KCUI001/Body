@@ -204,7 +204,7 @@ async function completeEasySessions(page) {
 async function changeRestriction(page, area) {
   await tab(page, '我的');
   await tap(page, '编辑档案');
-  for (let i = 0; i < 3; i++) await tap(page, '下一步');
+  for (let i = 0; i < 5; i++) await tap(page, '下一步');
   await tap(page, area);
   await tap(page, '下一步');
   await tap(page, '保存档案');

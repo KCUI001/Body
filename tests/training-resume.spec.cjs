@@ -184,7 +184,7 @@ test('切换成员再切回、暂停档案和重载仅恢复已记的组', async
   const create = async (name, submit) => {
     await press(page, '同意并继续');
     await page.getByLabel('称呼').fill(name);
-    for (let i = 0; i < 4; i++) await press(page, '下一步');
+    for (let i = 0; i < 6; i++) await press(page, '下一步');
     await press(page, submit);
     await expect(button(page, '切换档案，当前为' + name)).toBeVisible();
   };

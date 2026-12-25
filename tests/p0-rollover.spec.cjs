@@ -15,6 +15,7 @@ for (const [timezoneId, offset] of [
       const time = new Date('2026-12-31T23:58:00' + offset);
       await page.clock.install({ time });
       await openDemo(page);
+      await new Promise((r) => setTimeout(r, 180));
       await page.clock.pauseAt(new Date('2026-12-31T23:59:52' + offset));
       await context.setOffline(true);
       await press(page, '开始训练');
@@ -42,7 +43,10 @@ test.describe('饮食页的本地日期', () => {
     await openDemo(page);
     await press(page, '示例 · 建档');
     await press(page, '同意并继续');
-    for (let step = 0; step < 5; step++) await press(page, '跳过这一步');
+    await press(page, '下一步');
+    for (let step = 0; step < 6; step++) await press(page, '跳过这一步');
+    await expect(page.getByLabel('切换档案，当前为成员 1')).toBeVisible();
+    await new Promise((r) => setTimeout(r, 180));
     await page.clock.pauseAt(new Date('2026-12-14T23:59:52+08:00'));
     await page.getByLabel(/12月15日.*休息/).click();
     await page.getByLabel('查看午餐').click();
@@ -102,6 +106,7 @@ test.describe('隐藏页跨日', () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-14T23:58:00+08:00') });
     await openDemo(page);
+    await new Promise((r) => setTimeout(r, 180));
     await page.clock.pauseAt(new Date('2026-12-14T23:59:52+08:00'));
   });
 

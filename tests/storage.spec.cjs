@@ -147,7 +147,7 @@ test('A1 保存 • 协调库有只读事务时完成训练立即重载，下一
   await savedTraining(page, []);
   await tab('我的');
   await tap('编辑档案');
-  for (let i = 0; i < 3; i++) await tap('下一步');
+  for (let i = 0; i < 5; i++) await tap('下一步');
   await tap('膝');
   await tap('下一步');
   await tap('保存档案');
@@ -416,7 +416,7 @@ for (const action of ['打卡', '暂停', '切换家人', '删除后重建同 ID
       }
       await press('同意并继续');
       await other.getByLabel('称呼', { exact: true }).fill('虚构乙');
-      for (let i = 0; i < 4; i++) await press('下一步');
+      for (let i = 0; i < 6; i++) await press('下一步');
       await press(adding ? '完成家人建档' : '生成我的计划');
       await expect(other.getByRole('button', { name: '切换档案，当前为虚构乙' })).toBeVisible();
     }
@@ -548,7 +548,7 @@ test('A1 • 旧草稿确认页恢复后不能删除另一页已核对的正式�
   await press(other, '继续填写');
   await press(other, '同意并继续');
   await expect(other.getByLabel('称呼', { exact: true })).toHaveValue('核对测试');
-  for (let i = 0; i < 4; i++) await press(other, '下一步');
+  for (let i = 0; i < 6; i++) await press(other, '下一步');
   await press(other, '生成我的计划');
   await mine(other);
   await page.bringToFront();

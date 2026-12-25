@@ -92,7 +92,7 @@ test('示例不提供快捷修改，也没有可删除的正式档案', async ({
 });
 
 test('快捷改名和头像只同步草稿中的对应字段，重开并续填仍保留新称呼', async ({ page: p }) => {
-  const draft = draftFor({ ...profile, name: '未完成', goal: 'gain', restrictions: [] }, 4);
+  const draft = draftFor({ ...profile, name: '未完成', goal: 'gain', restrictions: [] }, 6);
   await family(p, draft);
   await tap(p, '修改称呼与头像');
   await nameField(p).fill('一二三四五六七八九十一二三四五六七');
@@ -144,11 +144,10 @@ test('快捷编辑取消不写，存储不足时显示未保存并可重试，�
   await expect(button(p, '切换档案，当前为小林')).toBeVisible();
 });
 
-test('五步编辑只确认主动重选的健康限制，显式跳过优先', async ({ page: p }) => {
+test('七步编辑只确认主动重选的健康限制，显式跳过优先', async ({ page: p }) => {
   await family(p);
   await tap(p, '编辑档案');
-  await tap(p, '下一步');
-  await tap(p, '下一步');
+  for (let i = 0; i < 4; i++) await tap(p, '下一步');
   await tap(p, '进阶');
   await tap(p, '跳过这一步');
   await tap(p, '否');
@@ -210,7 +209,7 @@ for (const quick of [false, true]) {
     const rows = await family(p);
     await tap(p, quick ? '修改称呼与头像' : '编辑档案');
     await nameField(p).fill('小雨');
-    if (!quick) for (let i = 0; i < 4; i++) await tap(p, '下一步');
+    if (!quick) for (let i = 0; i < 6; i++) await tap(p, '下一步');
     const result = await measure(p, quick ? '保存称呼与头像' : '保存档案');
     console.log(quick ? '快捷' : '五步', result);
     expect(result.mounts).toBe(0);

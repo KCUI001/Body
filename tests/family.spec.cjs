@@ -18,10 +18,11 @@ async function create(page, name, age = '32') {
   await expect(input(page, '称呼')).toHaveValue('');
   await input(page, '称呼').fill(name);
   await click(page, '女');
+  await click(page, '下一步');
   await input(page, '年龄').fill(age);
   await input(page, '身高').fill('165');
   await input(page, '体重').fill('60');
-  for (let i = 0; i < 4; i++) await click(page, '下一步');
+  for (let i = 0; i < 5; i++) await click(page, '下一步');
   await expect(input(page, '过敏和忌口')).toHaveValue('');
   await click(page, adding ? '完成家人建档' : '生成我的计划');
   await expect(avatar(page)).toBeVisible();
@@ -73,7 +74,7 @@ test('首次欢迎不写档，示例须主动进入，五步草稿可续填，�
   await click(p, '继续填写');
   await click(p, '上一步');
   await expect(input(p, '称呼')).toHaveValue('小宁');
-  for (let i = 0; i < 4; i++) await click(p, '下一步');
+  for (let i = 0; i < 6; i++) await click(p, '下一步');
   await click(p, '生成我的计划');
   await active(p, '小宁');
   await expect(water(p)).not.toBeChecked();
@@ -272,6 +273,7 @@ test('删除最后一人后旧页打卡有提示，重建同名档案后旧页�
   await expect(water(old)).not.toBeChecked();
   await tab(old, '我的');
   await click(old, '编辑档案');
+  await click(old, '下一步');
   await expect(input(old, '年龄')).toHaveValue('41');
 });
 
@@ -280,7 +282,7 @@ test('新增家人最后一步保存失败不能跳过或完成，重试成功�
   await add(p);
   await click(p, '同意并继续');
   await input(p, '称呼').fill('阿岚');
-  for (let i = 0; i < 4; i++) await click(p, '下一步');
+  for (let i = 0; i < 6; i++) await click(p, '下一步');
   await failNextWrite(p);
   await input(p, '过敏和忌口').fill('花生');
   await expect(button(p, '重试保存草稿')).toBeVisible();
@@ -293,7 +295,7 @@ test('新增家人最后一步保存失败不能跳过或完成，重试成功�
   await active(p, '阿岚');
   await tab(p, '我的');
   await click(p, '编辑档案');
-  for (let i = 0; i < 4; i++) await click(p, '下一步');
+  for (let i = 0; i < 6; i++) await click(p, '下一步');
   await expect(input(p, '过敏和忌口')).toHaveValue('花生');
 });
 

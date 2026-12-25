@@ -38,6 +38,7 @@ export function ChoiceChips<T extends string | number>({
         return (
           <Tap
             key={String(item)}
+            accessibilityLabel={title}
             accessibilityState={{ selected }}
             onPress={() => {
               triggerHaptic('selection', reduced);

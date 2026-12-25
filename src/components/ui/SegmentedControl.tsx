@@ -10,6 +10,36 @@ import { Tap } from '../../ui';
 
 type LayoutBox = { x: number; width: number };
 
+function AnimatedPill({
+  layouts,
+  valueKey,
+}: {
+  layouts: Record<string, LayoutBox>;
+  valueKey: string;
+}) {
+  const pillX = useSharedValue(0);
+  const pillW = useSharedValue(0);
+
+  useEffect(() => {
+    const box = layouts[valueKey];
+    if (!box) return;
+    if (pillW.value === 0) {
+      pillX.value = box.x;
+      pillW.value = box.width;
+    } else {
+      pillX.value = withTiming(box.x, { duration: DURATION.base, easing: EASE_IN_OUT_R });
+      pillW.value = withTiming(box.width, { duration: DURATION.base, easing: EASE_IN_OUT_R });
+    }
+  }, [valueKey, layouts, pillX, pillW]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: pillX.value }],
+    width: pillW.value,
+  }));
+
+  return <Animated.View pointerEvents="none" style={[s.pill, pillStyle]} />;
+}
+
 export function SegmentedControl<T extends string | number>({
   options,
   value,
@@ -27,26 +57,8 @@ export function SegmentedControl<T extends string | number>({
 }) {
   const { reduced } = useContext(Motion);
   const [layouts, setLayouts] = useState<Record<string, LayoutBox>>({});
-  const pillX = useSharedValue(0);
-  const pillW = useSharedValue(0);
-  const ready = Boolean(layouts[String(value)]);
-
-  useEffect(() => {
-    const box = layouts[String(value)];
-    if (!box) return;
-    if (reduced || pillW.value === 0) {
-      pillX.value = box.x;
-      pillW.value = box.width;
-    } else {
-      pillX.value = withTiming(box.x, { duration: DURATION.base, easing: EASE_IN_OUT_R });
-      pillW.value = withTiming(box.width, { duration: DURATION.base, easing: EASE_IN_OUT_R });
-    }
-  }, [value, layouts, pillX, pillW, reduced]);
-
-  const pillStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pillX.value }],
-    width: pillW.value,
-  }));
+  const valueKey = String(value);
+  const ready = !reduced && Boolean(layouts[valueKey]);
 
   const onItemLayout = (key: string) => (e: LayoutChangeEvent) => {
     const { x, width } = e.nativeEvent.layout;
@@ -59,12 +71,12 @@ export function SegmentedControl<T extends string | number>({
 
   return (
     <View style={[s.track, style]}>
-      {ready && <Animated.View pointerEvents="none" style={[s.pill, pillStyle]} />}
+      {ready && <AnimatedPill layouts={layouts} valueKey={valueKey} />}
       {options.map((opt) => {
         const key = String(opt);
         const active = opt === value;
         return (
-          <View key={key} onLayout={onItemLayout(key)} style={{ flex: 1, minWidth: 44 }}>
+          <View key={key} onLayout={reduced ? undefined : onItemLayout(key)} style={{ flex: 1, minWidth: 44 }}>
             <Tap
               feedback="opacity"
               accessibilityState={{ selected: active }}

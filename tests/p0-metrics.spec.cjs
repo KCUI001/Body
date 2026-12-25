@@ -19,6 +19,7 @@ test('F5-2 • 离线补记同一体重可核对目标，展开不改档案，�
   await press(page, '示例 · 建档');
   await press(page, '同意并继续');
   await press(page, '女');
+  await press(page, '下一步');
   for (const [name, value] of [
     ['年龄', '26'],
     ['身高', '168'],
@@ -26,7 +27,7 @@ test('F5-2 • 离线补记同一体重可核对目标，展开不改档案，�
   ]) {
     await page.getByLabel(name, { exact: true }).fill(value);
   }
-  for (let i = 0; i < 4; i++) await press(page, '下一步');
+  for (let i = 0; i < 5; i++) await press(page, '下一步');
   await press(page, '生成我的计划');
   await tab(page, '身体');
   await expect(page.getByText(/这段时间只记了 1 次体重/)).toBeVisible();

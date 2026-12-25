@@ -77,8 +77,7 @@ const privateInput = {
   importantForAutofill: 'noExcludeDescendants',
 } as const;
 
-function StepTransition({ step, children }: { step: number; children: React.ReactNode }) {
-  const { reduced } = useContext(Motion);
+function AnimatedStepTransition({ step, children }: { step: number; children: React.ReactNode }) {
   const prev = useRef(step);
   const tx = useSharedValue(0);
   const alpha = useSharedValue(1);
@@ -87,16 +86,11 @@ function StepTransition({ step, children }: { step: number; children: React.Reac
     if (prev.current === step) return;
     const dir = step > prev.current ? 1 : -1;
     prev.current = step;
-    if (reduced) {
-      tx.value = 0;
-      alpha.value = 1;
-      return;
-    }
     tx.value = dir * 20;
     alpha.value = 0.35;
     tx.value = withTiming(0, { duration: DURATION.base, easing: EASE_OUT_R });
     alpha.value = withTiming(1, { duration: DURATION.base, easing: EASE_OUT_R });
-  }, [step, reduced, tx, alpha]);
+  }, [step, tx, alpha]);
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: alpha.value,
@@ -104,6 +98,12 @@ function StepTransition({ step, children }: { step: number; children: React.Reac
   }));
 
   return <Animated.View style={[{ gap: 14 }, animStyle]}>{children}</Animated.View>;
+}
+
+function StepTransition({ step, children }: { step: number; children: React.ReactNode }) {
+  const { reduced } = useContext(Motion);
+  if (reduced) return <View style={{ gap: 14 }}>{children}</View>;
+  return <AnimatedStepTransition step={step}>{children}</AnimatedStepTransition>;
 }
 
 export default function SetupSteps(props: Props) {
@@ -139,63 +139,59 @@ export default function SetupSteps(props: Props) {
             </View>
 
             <Card style={[stacked && { padding: 14 }, { gap: 14 }]}>
-              {draft && (
-                <>
-                  <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
-                    <Text style={[s.label, { color: C.blue }]}>
-                      {adding ? '家人档案' : currentMeta.label}　{step + 1} / {TOTAL_WIZARD_STEPS}
-                    </Text>
-                    {!needsSave && step > 0 && (
-                      <Link label="跳过这一步" onPress={() => next(true)} />
-                    )}
-                  </View>
-                  <View
-                    accessibilityRole="progressbar"
-                    accessibilityLabel="建档进度"
-                    aria-valuemin={0}
-                    aria-valuemax={TOTAL_WIZARD_STEPS}
-                    aria-valuenow={step + 1}
-                    accessibilityValue={{ min: 0, max: TOTAL_WIZARD_STEPS, now: step + 1 }}
-                  >
-                    <AnimatedProgressBar
-                      height={6}
-                      fraction={(step + 1) / TOTAL_WIZARD_STEPS}
-                      color={C.blue}
-                      trackColor={C.line}
-                    />
-                  </View>
-                  {!creating && jumpTo && (
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      keyboardShouldPersistTaps="handled"
-                      contentContainerStyle={{ gap: 6 }}
-                    >
-                      {wizardSteps.map((item, idx) => {
-                        const active = idx === step;
-                        return (
-                          <Tap
-                            key={item.label}
-                            haptic="selection"
-                            accessibilityState={{ selected: active }}
-                            onPress={() => jumpTo(idx)}
-                            style={[s.stepTab, active && s.stepTabActive]}
-                          >
-                            <Text
-                              style={{
-                                fontSize: 13,
-                                fontWeight: active ? '700' : '500',
-                                color: active ? C.blue : C.muted,
-                              }}
-                            >
-                              {item.label}
-                            </Text>
-                          </Tap>
-                        );
-                      })}
-                    </ScrollView>
-                  )}
-                </>
+              <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
+                <Text style={[s.label, { color: C.blue }]}>
+                  {adding ? '家人档案' : currentMeta.label}　{step + 1} / {TOTAL_WIZARD_STEPS}
+                </Text>
+                {draft && !needsSave && step > 0 && (
+                  <Link label="跳过这一步" onPress={() => next(true)} />
+                )}
+              </View>
+              <View
+                accessibilityRole="progressbar"
+                accessibilityLabel="建档进度"
+                aria-valuemin={0}
+                aria-valuemax={TOTAL_WIZARD_STEPS}
+                aria-valuenow={step + 1}
+                accessibilityValue={{ min: 0, max: TOTAL_WIZARD_STEPS, now: step + 1 }}
+              >
+                <AnimatedProgressBar
+                  height={6}
+                  fraction={(step + 1) / TOTAL_WIZARD_STEPS}
+                  color={C.blue}
+                  trackColor={C.line}
+                />
+              </View>
+              {draft && !creating && jumpTo && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {wizardSteps.map((item, idx) => {
+                    const active = idx === step;
+                    return (
+                      <Tap
+                        key={item.label}
+                        haptic="selection"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => jumpTo(idx)}
+                        style={[s.stepTab, active && s.stepTabActive]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: active ? '700' : '500',
+                            color: active ? C.blue : C.muted,
+                          }}
+                        >
+                          {item.label}
+                        </Text>
+                      </Tap>
+                    );
+                  })}
+                </ScrollView>
               )}
 
               {!draft ? (
@@ -344,6 +340,7 @@ function Form({
             min={range.height[0]}
             max={range.height[1]}
             step={1}
+            decimals={1}
             defaultSeed={168}
             onBlur={flushDraft}
             inputProps={input}

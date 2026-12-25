@@ -137,7 +137,7 @@ export function MeasurementEditor({
   const extraFields = fields.filter((f) => f !== 'weight');
 
   return (
-    <Editor title={quickWeight ? '记体重' : '记录身体数据'} motion={motion}>
+    <Editor title="记录身体数据" motion={motion}>
       <View style={[between, { flexWrap: 'wrap', gap: 6 }]}>
         <View style={[row, { gap: 6, flexWrap: 'wrap' }]}>
           {quickDays.map(([d, text]) => {

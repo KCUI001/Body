@@ -112,9 +112,7 @@ function FoodPage(props: Omit<React.ComponentProps<typeof FoodScreen>, 'rest' | 
   return <FoodScreen {...props} rest={rest} targets={targetsFor(profile, rest)} />;
 }
 
-// Smooth UI-thread subpage enter/return transition without unmounting or blocking pointer events.
-function SubpageStage({ page, children }: { page: Page; children: React.ReactNode }) {
-  const { reduced } = useContext(Motion);
+function AnimatedSubpageStage({ page, children }: { page: Page; children: React.ReactNode }) {
   const inSub = isSubpage(page);
   const routeKey = `${page.mode}:${page.meal ?? ''}`;
   const prevKey = useRef(routeKey);
@@ -127,16 +125,11 @@ function SubpageStage({ page, children }: { page: Page; children: React.ReactNod
     const enteringSub = inSub && !prevSub.current;
     prevKey.current = routeKey;
     prevSub.current = inSub;
-    if (reduced) {
-      offset.value = 0;
-      alpha.value = 1;
-      return;
-    }
     offset.value = enteringSub ? 14 : -10;
     alpha.value = 0.76;
     offset.value = withTiming(0, { duration: DURATION.base, easing: EASE_OUT_R });
     alpha.value = withTiming(1, { duration: DURATION.base, easing: EASE_OUT_R });
-  }, [routeKey, inSub, reduced, offset, alpha]);
+  }, [routeKey, inSub, offset, alpha]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: alpha.value,
@@ -144,6 +137,13 @@ function SubpageStage({ page, children }: { page: Page; children: React.ReactNod
   }));
 
   return <Animated.View style={[{ gap: 14 }, animatedStyle]}>{children}</Animated.View>;
+}
+
+// Smooth UI-thread subpage enter/return transition without unmounting or blocking pointer events.
+function SubpageStage({ page, children }: { page: Page; children: React.ReactNode }) {
+  const { reduced } = useContext(Motion);
+  if (reduced) return <View style={{ gap: 14 }}>{children}</View>;
+  return <AnimatedSubpageStage page={page}>{children}</AnimatedSubpageStage>;
 }
 
 const Content = React.memo(function Content({
