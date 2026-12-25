@@ -19,7 +19,10 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.body.app",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "CADisableMinimumFrameDurationOnPhone": true,
+        "NSCameraUsageDescription": "用于拍摄食物照片、营养成分表或扫描食品条形码以快速记录饮食",
+        "NSPhotoLibraryUsageDescription": "用于从相册选择食物或营养成分表照片以快速记录饮食"
       },
       "buildNumber": "7"
     },
@@ -33,11 +36,9 @@
       },
       "permissions": [],
       "blockedPermissions": [
-        "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.VIBRATE",
         "android.permission.RECORD_AUDIO"
       ]
     },

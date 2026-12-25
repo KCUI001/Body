@@ -41,6 +41,8 @@ import TrainingScreen from '../training/TrainingScreen';
 import BodyScreen from '../metrics/BodyScreen';
 import FoodScreen from '../food/FoodScreen';
 import type { Meal } from '../food/model';
+import { PhotoMealSheet } from '../food/photo/PhotoMealSheet';
+import { VisionSettingsCard } from '../food/photo/VisionSettingsCard';
 import ProfileScreen from '../screens/ProfileScreen';
 import { TabHost, TabPane, isSubpage, type Tabs, type Tab, type Page } from './TabHost';
 import FirstSetup from './FirstSetup';
@@ -150,6 +152,7 @@ const Content = React.memo(function Content({
   currentDay,
   onTrendDate,
   open,
+  onPhotoMeal,
   setup,
 }: {
   tab: Tab;
@@ -157,10 +160,12 @@ const Content = React.memo(function Content({
   currentDay: string;
   onTrendDate: (date: string) => void;
   open: Tabs['open'];
+  onPhotoMeal: (date: string, meal: Meal) => void;
   setup: () => void;
 }) {
   const { date, mode, meal } = page;
   const eat = (m?: Meal) => open('饮食', date, 'week', date > today() ? undefined : m);
+  const photo = date <= today() ? (m: Meal) => onPhotoMeal(date, m) : undefined;
   if (tab === '今日')
     return (
       <TodayScreen
@@ -169,6 +174,7 @@ const Content = React.memo(function Content({
         currentDay={currentDay}
         train={(session) => open('训练', date, session ? 'session' : 'week')}
         eat={eat}
+        onPhotoMeal={photo}
         setup={setup}
       />
     );
@@ -181,11 +187,11 @@ const Content = React.memo(function Content({
   if (tab === '饮食')
     return (
       <SubpageStage page={page}>
-        <FoodPage date={date} meal={meal} onMeal={eat} onDate={(d) => open('饮食', d)} />
+        <FoodPage date={date} meal={meal} onMeal={eat} onPhotoMeal={photo} onDate={(d) => open('饮食', d)} />
       </SubpageStage>
     );
   if (tab === '身体') return <BodyScreen onEditProfile={setup} onTrendDate={onTrendDate} />;
-  return <ProfileScreen setup={setup} />;
+  return <ProfileScreen setup={setup} visionSection={<VisionSettingsCard />} />;
 });
 
 type MainProps = NativeStackScreenProps<Routes, 'Main'> & {
@@ -253,6 +259,10 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
   const trendDate = useRef(currentDay);
   const onTrendDate = React.useCallback((day: string) => {
     trendDate.current = day;
+  }, []);
+  const [photoTarget, setPhotoTarget] = useState<{ date: string; meal: Meal } | null>(null);
+  const openPhotoMeal = React.useCallback((targetDate: string, targetMeal: Meal) => {
+    setPhotoTarget({ date: targetDate, meal: targetMeal });
   }, []);
   const home = tab === '今日';
   const pageTitle = mode === 'session' ? '跟练' : mode === 'history' ? '训练日志' : meal ? '记录' + meal : tab;
@@ -431,6 +441,7 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
                     currentDay={currentDay}
                     onTrendDate={onTrendDate}
                     open={open}
+                    onPhotoMeal={openPhotoMeal}
                     setup={setup}
                   />
                 )}
@@ -442,6 +453,16 @@ function MainLayout({ navigation, origin, receipt, dismissReceipt, tabs }: MainP
               </TabPane>
             );
           })}
+          {photoTarget && !paused && !blocked && focused && (
+            <PhotoMealSheet
+              date={photoTarget.date}
+              initialMeal={photoTarget.meal}
+              close={() => setPhotoTarget(null)}
+              saved={(savedMeal, count) => {
+                notify(`已将 ${count} 项食物记入${savedMeal}`);
+              }}
+            />
+          )}
           {coach && !paused && focused && (
             <Coach
               page={pageTitle}

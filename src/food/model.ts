@@ -69,6 +69,20 @@ export function record(
   return updated;
 }
 
+export function recordBatch(data: FoodData, date: string, meal: Meal, added: Entry[]): FoodData {
+  if (!added.length) return data;
+  const old = data.log[date]?.[meal] ?? [];
+  const updated = writeMeal(data, date, meal, [...old, ...added]);
+  let custom = data.custom;
+  for (const { food } of added) {
+    if (food.id.startsWith('custom:') && !custom.some((f) => f.id === food.id)) {
+      custom = [food, ...custom];
+    }
+  }
+  updated.custom = custom;
+  return updated;
+}
+
 export function validGrams(value: string) {
   return /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) > 0 && Number(value) <= 5000;
 }
