@@ -42,7 +42,7 @@ test('calendar shares seven sessions with the selected day and invalidates only 
     },
     '../store/body': { useBody: (select) => select(state) },
     '../utils/date': require('../src/utils/date'),
-    '../ui': { C: {} },
+    '../ui': { C: {}, radius: {} },
     '../training/model': {
       getSession(profile, training, date) {
         calls++;

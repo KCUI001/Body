@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import {
   AppState,
   ScrollView,
@@ -9,10 +9,15 @@ import {
   Platform,
   Pressable,
 } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Download, Trash2, ShieldCheck, ChevronRight, UserRound } from 'lucide-react-native';
 import PreviewHost from './onboarding/PreviewHost';
 import { Avatar, avatarNames } from '../components/Avatars';
 import { Dialog, useDialog } from '../components/Dialog';
+import { Motion } from '../components/Motion';
+import { Collapsible } from '../components/ui/Collapsible';
+import { StatusBanner } from '../components/ui/StatusBanner';
+import { DURATION, EASE_OUT_R } from '../theme/motion';
 import { avatarIds } from '../types';
 import { headFor, memberPrefix, firstId } from '../store/local';
 import { useBody } from '../store/body';
@@ -29,7 +34,7 @@ import {
 } from '../utils/calculations';
 import { exportData } from '../utils/export';
 import { ruleVersion } from '../utils/safety';
-import { Button, Card, Title, C, Tap, Hint, Link, between, row, fieldStyle } from '../ui';
+import { Button, Card, Title, C, Tap, Hint, Link, between, radius, row, fieldStyle } from '../ui';
 import Constants from 'expo-constants';
 
 type Session = ReturnType<typeof useBody.getState>;
@@ -54,7 +59,6 @@ function PreviewEntry() {
     const before = useBody.getState();
     if (!enabled || !available(before)) return;
     const run = ++generation.current;
-    // Wait for production writes from an earlier editor before mounting any preview UI.
     await before.flushDraft();
     if (run === generation.current && trigger.current && before === useBody.getState()) setOpen(true);
   }
@@ -71,7 +75,6 @@ function PreviewEntry() {
         unsubscribe();
         button?.focus();
       };
-    // RN Web portals sit outside the app root. Keep the mounted tabs out of keyboard navigation.
     const root = button.closest<HTMLElement>('#root');
     const inert = root?.inert;
     const hidden = root?.getAttribute('aria-hidden');
@@ -127,29 +130,25 @@ function PreviewEntry() {
             gap: 10,
             padding: 16,
             backgroundColor: C.pale,
-            borderRadius: 16,
+            borderRadius: radius.md,
             opacity: !enabled || pressed ? 0.55 : 1,
           },
         ]}
       >
-        <View style={{ flex: 1, gap: 4 }}>
+        <View style={{ flex: 1, gap: 2 }}>
           <Text style={{ color: C.blue, fontSize: 16, fontWeight: '600' }}>预览首次打开样式</Text>
           <Hint>使用虚构资料，不影响真实档案</Hint>
         </View>
         <ChevronRight color={C.muted} size={18} />
       </Pressable>
       {stale && (
-        <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 16, lineHeight: 24 }}>
-          其他窗口更改了成员，请刷新页面后核对当前档案。
-        </Text>
+        <StatusBanner tone="danger" role="alert" text="其他窗口更改了成员，请刷新页面后核对当前档案。" />
       )}
       {open && enabled && <PreviewHost exit={exit} />}
     </>
   );
 }
 
-// Legacy native Suspense may freeze the subtree before it observes TabActive.
-// Keep tab changes behind a modal until the user cancels or finishes deletion.
 function DeleteConfirmation({
   close,
   busy,
@@ -162,7 +161,7 @@ function DeleteConfirmation({
   const motion = useDialog(close);
   if (Platform.OS === 'web') return <View style={{ gap: 12 }}>{children}</View>;
   return (
-    <Dialog motion={busy ? { ...motion, close: () => {} } : motion}>
+    <Dialog motion={busy ? { ...motion, close: () => {} } : motion} backdropClose={!busy}>
       <Card style={{ width: '100%', maxWidth: 440, maxHeight: '94%' }}>
         <ScrollView contentContainerStyle={{ gap: 12 }}>{children}</ScrollView>
       </Card>
@@ -197,7 +196,6 @@ function DeleteData({ member }: { member: string }) {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'active') reset();
     });
-    // A frozen tab can suspend before its children render the inactive context.
     return () => {
       subscription.remove();
       reset();
@@ -248,21 +246,25 @@ function DeleteData({ member }: { member: string }) {
         其他成员和已导出的文件不受影响。
       </Hint>
       {error && (
-        <Hint style={{ color: C.red }}>
-          {unconfirmed
-            ? demo
-              ? '无法确认删除结果。请重新打开并核对档案。'
-              : '无法确认是否已全部删除。请先在此重试，再重新打开并核对档案。'
-            : '未能删除。请检查存储空间及其他窗口的更改，重新打开并核对档案后再试。'}
-        </Hint>
+        <StatusBanner
+          tone="danger"
+          text={
+            unconfirmed
+              ? demo
+                ? '无法确认删除结果。请重新打开并核对档案。'
+                : '无法确认是否已全部删除。请先在此重试，再重新打开并核对档案。'
+              : '未能删除。请检查存储空间及其他窗口的更改，重新打开并核对档案后再试。'
+          }
+        />
       )}
       <Button variant="danger" disabled={busy || switching} label="确认永久删除" onPress={remove} />
       <Button variant="soft" disabled={busy} label="取消" onPress={reset} />
     </DeleteConfirmation>
   ) : (
     <>
-      {error === 'changed' && <Hint style={{ color: C.red }}>档案已变更，请重新核对后再删除。</Hint>}
+      {error === 'changed' && <StatusBanner tone="danger" text="档案已变更，请重新核对后再删除。" />}
       <Tap
+        haptic="warning"
         disabled={!active || switching}
         style={[row, { gap: 10, minHeight: 44 }]}
         onPress={() => {
@@ -302,14 +304,13 @@ function IdentityEditor({ close }: { close: () => void }) {
       warn(true);
       return;
     }
-    // Use the regular write queue and the visible "重试保存" action on 我的.
     motion.submit(() => {
       if (name !== current.profile.name || avatarId !== current.profile.avatarId)
         patch({ profile: { ...current.profile, name, avatarId } });
     });
   }
   return (
-    <Dialog motion={motion}>
+    <Dialog motion={motion} sheet>
       <Card style={{ width: '100%', maxWidth: 440, maxHeight: '94%' }}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
           <Title>修改称呼与头像</Title>
@@ -328,13 +329,14 @@ function IdentityEditor({ close }: { close: () => void }) {
               return (
                 <Tap
                   key={id}
+                  haptic="selection"
                   accessibilityLabel={'头像，' + avatarNames[id]}
                   accessibilityState={{ selected }}
                   onPress={() => setAvatar(selected ? undefined : id)}
                   style={{
                     padding: 2,
                     borderWidth: 2,
-                    borderRadius: 24,
+                    borderRadius: radius.full,
                     borderColor: selected ? C.blue : 'transparent',
                   }}
                 >
@@ -345,9 +347,7 @@ function IdentityEditor({ close }: { close: () => void }) {
           </View>
           <Hint>训练和饮食计划保持不变。</Hint>
           {changed && (
-            <Text accessibilityRole="alert" style={{ color: C.red }}>
-              档案已变更，请返回核对当前成员。
-            </Text>
+            <StatusBanner tone="danger" role="alert" text="档案已变更，请返回核对当前成员。" />
           )}
           <Button label="保存称呼与头像" onPress={save} disabled={changed || name.length > 16} />
           <Button label="取消" variant="soft" onPress={motion.close} />
@@ -372,35 +372,64 @@ function IdentityEntry() {
   );
 }
 
-function SystemAccess() {
-  const [open, setOpen] = useState(false);
+function AnimatedSwitchThumb({ checked }: { checked: boolean }) {
+  const { reduced } = useContext(Motion);
+  const offset = useSharedValue(checked ? 18 : 0);
+  useEffect(() => {
+    const target = checked ? 18 : 0;
+    offset.value = reduced ? target : withTiming(target, { duration: DURATION.fast, easing: EASE_OUT_R });
+  }, [checked, offset, reduced]);
+  const thumbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: offset.value }],
+  }));
   return (
-    <View style={{ gap: 6 }}>
-      <Tap
-        accessibilityLabel="查看系统权限"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-        style={[between, { gap: 8, minHeight: 44 }]}
-      >
-        <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>系统权限</Text>
-        <ChevronRight
-          size={18}
-          color={C.muted}
-          style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}
-        />
-      </Tap>
-      {open && (
-        <>
-          <Hint>系统健康数据　不读取设备数据，身体测量需手动记录。</Hint>
-          <Hint>相机　不调用相机，记餐可搜索或自定义食物。</Hint>
-          <Hint>通知　不发送系统通知，教练提醒只在应用内显示。</Hint>
-        </>
-      )}
+    <View
+      style={{
+        width: 44,
+        height: 26,
+        paddingHorizontal: 3,
+        borderRadius: radius.full,
+        justifyContent: 'center',
+        backgroundColor: checked ? C.blue : C.muted,
+      }}
+    >
+      <Animated.View
+        style={[
+          { width: 20, height: 20, borderRadius: radius.full, backgroundColor: C.surface },
+          thumbStyle,
+        ]}
+      />
     </View>
   );
 }
 
-export default function ProfileScreen({ setup }: { setup: () => void }) {
+function SystemAccess({ cameraDescription }: { cameraDescription?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible
+      label="系统权限"
+      accessibilityLabel="查看系统权限"
+      open={open}
+      onToggle={() => setOpen(!open)}
+    >
+      <Hint>系统健康数据　不读取设备数据，身体测量需手动记录。</Hint>
+      <Hint>
+        {cameraDescription ?? '相机与相册　仅在你主动点击拍照或扫码记餐时按需申请，不后台采集。'}
+      </Hint>
+      <Hint>通知　不发送系统通知，教练提醒只在应用内显示。</Hint>
+    </Collapsible>
+  );
+}
+
+export default function ProfileScreen({
+  setup,
+  visionSection,
+  cameraDescription,
+}: {
+  setup: () => void;
+  visionSection?: React.ReactNode;
+  cameraDescription?: string;
+}) {
   const member = useMemberLabel();
   const p = useBody((s) => s.profile);
   const demo = useBody((s) => s.demo);
@@ -425,7 +454,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
       patch({ paused: !paused });
   }
   return (
-    <View style={{ gap: 17 }}>
+    <View style={{ gap: 14 }}>
       <Card>
         <MemberPicker setup={setup} profile />
       </Card>
@@ -451,7 +480,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
           {!demo && <DeleteData key="member" member={member} />}
           <View style={{ gap: 6 }}>
             <View style={[row, { flexWrap: 'wrap', columnGap: 12 }]}>
-              <Text style={{ fontSize: 16, color: C.ink }}>{goals[p.goal]}</Text>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: C.ink }}>{goals[p.goal]}</Text>
               <Text style={{ fontSize: 16, color: C.ink }}>每周 {p.days} 天</Text>
               <Text style={{ fontSize: 16, color: C.ink }}>每次 {p.minutes} 分钟</Text>
             </View>
@@ -461,8 +490,8 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               <>
                 <Hint>
                   {p.experience}　{p.equipment}　{diets[p.diet]}饮食
+                  {progress < 100 ? ` · 完整度 ${progress}%` : ''}
                 </Hint>
-                {progress < 100 && <Hint>档案已填写 {progress}%</Hint>}
                 {!!p.restrictions.length && (
                   <Hint style={{ color: C.ink }}>受限部位　{p.restrictions.join('、')}</Hint>
                 )}
@@ -475,63 +504,50 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
         </Card>
       )}
       {!blocked && !paused && (
-        <Card style={{ gap: 8 }}>
-          <Tap
-            style={[between, { gap: 10, minHeight: 44 }]}
-            onPress={() => expand(!details)}
-            accessibilityState={{ expanded: details }}
-          >
-            <Title style={{ flex: 1 }}>目标怎么算？</Title>
-            <ChevronRight
-              size={20}
-              color={C.muted}
-              style={{ transform: [{ rotate: details ? '90deg' : '0deg' }] }}
+        <Card style={{ gap: 6 }}>
+          <Collapsible label="目标怎么算？" open={details} onToggle={() => expand(!details)}>
+            {p.weight > 0 && p.height > 0 && (
+              <Hint>身体质量指数 BMI　{calculateBMI(p.height, p.weight)}</Hint>
+            )}
+            {targets && rest ? (
+              <>
+                {(
+                  [
+                    ['训练日', targets],
+                    ['休息日', rest],
+                  ] as const
+                ).map(([label, values]) => (
+                  <View key={label} style={{ gap: 2 }}>
+                    <Text style={{ color: C.ink, fontSize: 15, fontWeight: '600' }}>
+                      {label} {values.kcal} 千卡
+                    </Text>
+                    <Hint>
+                      蛋白质 {values.protein} 克　脂肪 {values.fat} 克　碳水 {values.carbs} 克
+                    </Hint>
+                  </View>
+                ))}
+              </>
+            ) : (
+              <Hint>资料不全、跳过健康限制或不适合通用估算时，只记录摄入量。个性化目标请咨询营养师。</Hint>
+            )}
+            <Hint>BMI 为体重（公斤）除以身高（米）的平方。静息能量按 Mifflin-St Jeor 成人公式估算。</Hint>
+            <Hint>
+              预设活动系数 {activity(p)}，按目标调整 {offset(p)} 千卡，三餐比例 3∶4∶3。实际需求因人而异。
+            </Hint>
+            <Hint>
+              蛋白质占{p.diet === 'high-protein' ? '25%' : '20%'}，脂肪占
+              {p.diet === 'low-carb' ? '34%' : '30%'}，其余为碳水。训练日另加 25 克碳水。
+            </Hint>
+            <Link
+              label="公式原文"
+              arrow
+              onPress={() => Linking.openURL('https://pubmed.ncbi.nlm.nih.gov/2305711/')}
             />
-          </Tap>
-          {details && (
-            <>
-              {p.weight > 0 && p.height > 0 && (
-                <Hint>身体质量指数 BMI　{calculateBMI(p.height, p.weight)}</Hint>
-              )}
-              {targets && rest ? (
-                <>
-                  {(
-                    [
-                      ['训练日', targets],
-                      ['休息日', rest],
-                    ] as const
-                  ).map(([label, values]) => (
-                    <View key={label} style={{ gap: 2 }}>
-                      <Text style={{ color: C.ink, fontSize: 16, fontWeight: '600' }}>
-                        {label} {values.kcal} 千卡
-                      </Text>
-                      <Hint>
-                        蛋白质 {values.protein} 克　脂肪 {values.fat} 克　碳水 {values.carbs} 克
-                      </Hint>
-                    </View>
-                  ))}
-                </>
-              ) : (
-                <Hint>资料不全、跳过健康限制或不适合通用估算时，只记录摄入量。个性化目标请咨询营养师。</Hint>
-              )}
-              <Hint>BMI 为体重（公斤）除以身高（米）的平方。静息能量按 Mifflin-St Jeor 成人公式估算。</Hint>
-              <Hint>
-                预设活动系数 {activity(p)}，按目标调整 {offset(p)} 千卡，三餐比例 3∶4∶3。实际需求因人而异。
-              </Hint>
-              <Hint>
-                蛋白质占{p.diet === 'high-protein' ? '25%' : '20%'}，脂肪占
-                {p.diet === 'low-carb' ? '34%' : '30%'}，其余为碳水。训练日另加 25 克碳水。
-              </Hint>
-              <Link
-                label="公式原文"
-                arrow
-                onPress={() => Linking.openURL('https://pubmed.ncbi.nlm.nih.gov/2305711/')}
-              />
-            </>
-          )}
+          </Collapsible>
         </Card>
       )}
-      <Card style={{ gap: 12 }}>
+      {visionSection}
+      <Card style={{ gap: 10 }}>
         <View style={[row, { gap: 10 }]}>
           <ShieldCheck size={22} color={C.blue} />
           <Title style={{ flex: 1 }}>隐私与数据</Title>
@@ -540,6 +556,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
         {!demo && (
           <View style={{ gap: 6 }}>
             <Tap
+              haptic="light"
               accessibilityRole="switch"
               accessibilityLabel="使用本机健康档案"
               accessibilityState={{ checked: !paused, busy: usageBusy }}
@@ -547,7 +564,6 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               feedback="opacity"
               onPress={toggleUsage}
               {...(Platform.OS === 'web' && {
-                // React Native Web handles Enter for this role, and Space for buttons only.
                 onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
                   if (event.key !== ' ') return;
                   event.preventDefault();
@@ -557,19 +573,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               style={[between, { gap: 10, paddingVertical: 6 }]}
             >
               <Text style={{ fontSize: 16, color: C.ink, flex: 1 }}>使用本机健康档案</Text>
-              <View
-                style={{
-                  width: 44,
-                  height: 26,
-                  paddingHorizontal: 3,
-                  borderRadius: 13,
-                  justifyContent: 'center',
-                  alignItems: paused ? 'flex-start' : 'flex-end',
-                  backgroundColor: paused ? C.muted : C.blue,
-                }}
-              >
-                <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: C.surface }} />
-              </View>
+              <AnimatedSwitchThumb checked={!paused} />
             </Tap>
             <View accessibilityLiveRegion="polite">
               <Hint style={privacyStatus ? { color: C.ink } : undefined}>
@@ -589,7 +593,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
             </View>
           </View>
         )}
-        <SystemAccess />
+        <SystemAccess cameraDescription={cameraDescription} />
         {(!demo || hasDraft) && (
           <>
             <Tap
@@ -606,12 +610,12 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
               }}
             >
               <Download color={C.blue} size={20} />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: C.blue, fontSize: 16 }}>导出我的数据</Text>
-                <Hint>仅导出「{member}」的数据。JSON 含个人信息，请妥善保管。</Hint>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: C.blue, fontSize: 16, fontWeight: '600' }}>导出我的数据</Text>
+                <Hint>仅导出「{member}」的本地记录 JSON</Hint>
               </View>
             </Tap>
-            {error && <Hint style={{ color: C.red }}>无法导出，请检查设备的存储和分享功能。</Hint>}
+            {error && <StatusBanner tone="danger" text="无法导出，请检查设备的存储和分享功能。" />}
             {(paused || (demo && storedDraft)) && (
               <DeleteData key={demo ? 'draft' : 'member'} member={member} />
             )}
@@ -620,7 +624,7 @@ export default function ProfileScreen({ setup }: { setup: () => void }) {
         {!!hidden.length && <Link label="恢复已关闭的教练提醒" onPress={() => patch({ hidden: [] })} />}
       </Card>
       <PreviewEntry />
-      <Hint style={{ textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
+      <Hint style={{ textAlign: 'center', fontSize: 12, lineHeight: 19 }}>
         Body {Constants.expoConfig?.version}
         {Platform.OS === 'android' && Constants.expoConfig?.android?.versionCode
           ? '（构建 ' + Constants.expoConfig.android.versionCode + '）'

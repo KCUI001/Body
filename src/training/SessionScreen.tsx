@@ -1,11 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { TabActive, TrainingResume } from '../navigation/TabHost';
 import { AppState, Keyboard, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ShieldAlert, Timer } from 'lucide-react-native';
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Minus,
+  Plus,
+  ShieldAlert,
+  Timer,
+} from 'lucide-react-native';
 import { areas, updateRecovery } from '../metrics/model';
 import { useBody } from '../store/body';
 import type { Area } from '../types';
-import { between, Button, C, Card, fieldStyle, figures, Hint, Link, row, Tap, Title } from '../ui';
+import { AnimatedProgressBar } from '../components/ui/AnimatedProgressBar';
+import { ChoiceChips } from '../components/ui/ChoiceChips';
+import { InfoTip } from '../components/ui/Collapsible';
+import { StatusBanner } from '../components/ui/StatusBanner';
+import { between, Button, C, Card, fieldStyle, figures, Hint, Link, radius, row, Tap, Title } from '../ui';
 import { dateLabel, today } from '../utils/date';
 import {
   finishTraining,
@@ -39,7 +52,6 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   const training = useBody((s) => s.training);
   const patch = useBody((s) => s.patch);
   const blocked = useBody((s) => s.blocked);
-  // Recheck the local day on return even if the clock jumped between tab host checks.
   const active = React.useContext(TabActive);
   const compact = useWindowDimensions().height < 640;
   const resume = React.useContext(TrainingResume);
@@ -54,10 +66,8 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
     !blocked && !preview && current
       ? [planKey(profile), session.done, current.exercise.name, current.index].join(':')
       : undefined;
-  // Keep only the input captured when opening feedback, never the previous set's draft.
   if (early && early.key !== setKey) setEarly(undefined);
   const save = (next: TrainingData) => {
-    // The app also checks the local day on resume and periodically while open.
     if (date !== today()) return onWeek();
     if (training === useBody.getState().training && next !== training) patch({ training: next });
   };
@@ -73,7 +83,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
     const next = feedback?.next;
     return (
       <Card>
-        <View style={{ gap: 5 }}>
+        <View style={{ gap: 4 }}>
           <Title>{session.completed ? '训练已结束' : session.stopped ? '训练已停止' : session.title}</Title>
           <Hint>
             {dateLabel(date)}
@@ -149,10 +159,10 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
   return (
     <View style={s.stack}>
       {setKey && current && (
-        <Card elevated style={{ padding: compact ? 12 : 16, gap: compact ? 7 : 12 }}>
+        <Card elevated style={{ padding: compact ? 14 : 18, gap: compact ? 8 : 12 }}>
           <View style={[between, s.wrap]}>
-            <Title style={{ fontSize: 25, flexShrink: 1 }}>{current.exercise.name}</Title>
-            <Tap onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 44 }]}>
+            <Title style={{ fontSize: 24, lineHeight: 32, flexShrink: 1 }}>{current.exercise.name}</Title>
+            <Tap haptic="warning" onPress={pain} hitSlop={5} style={[row, { gap: 5, minHeight: 44 }]}>
               <ShieldAlert size={17} color={C.red} />
               <Text style={s.alert}>疼痛或不适</Text>
             </Tap>
@@ -162,7 +172,7 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
               <Text style={s.blue}>
                 第 {current.index + 1} / {current.exercise.sets} 组
               </Text>
-              <Text style={s.copy} accessibilityLiveRegion="polite">
+              <Text style={s.meta} accessibilityLiveRegion="polite">
                 全课已做 {session.done} / {session.total} 组
               </Text>
             </View>
@@ -170,11 +180,12 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
               {session.exercises.map((x) => {
                 const count = log?.sets.filter((r) => r.pattern === x.pattern).length ?? 0;
                 return (
-                  <View key={x.name} style={[s.track, { flex: x.sets }]}>
-                    <View
-                      style={{ width: `${(100 * count) / x.sets}%`, height: 8, backgroundColor: C.blue }}
-                    />
-                  </View>
+                  <AnimatedProgressBar
+                    key={x.name}
+                    fraction={count / Math.max(1, x.sets)}
+                    trackColor={C.line}
+                    style={{ flex: x.sets }}
+                  />
                 );
               })}
             </View>
@@ -200,20 +211,27 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
           />
         </Card>
       )}
-      <Card style={{ gap: 12 }}>
-        <Tap
-          style={[row, { gap: 8, minHeight: 44 }]}
-          accessibilityState={{ expanded: planOpen }}
-          onPress={() => setPlanOpen(!planOpen)}
-        >
-          <View style={[between, s.wrap, { flex: 1 }]}>
-            <Title>{session.title}</Title>
-            <Hint>
-              {session.minutes} 分钟 · {session.exercises.length} 个动作
-            </Hint>
-          </View>
-          {planOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
-        </Tap>
+      <Card style={{ gap: 10 }}>
+        <View style={between}>
+          <Tap
+            haptic="selection"
+            style={[row, { gap: 8, minHeight: 44, flex: 1 }]}
+            accessibilityState={{ expanded: planOpen }}
+            onPress={() => setPlanOpen(!planOpen)}
+          >
+            <View style={[between, s.wrap, { flex: 1 }]}>
+              <Title>{session.title}</Title>
+              <Hint>
+                {session.minutes} 分钟 · {session.exercises.length} 个动作
+              </Hint>
+            </View>
+            {planOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
+          </Tap>
+          <InfoTip title="课程时长与参考依据" accessibilityLabel="查看课程参考依据">
+            <Hint>预计时间包含热身、组间休息与练后放松。</Hint>
+            <Hint>动作编排参考 Body 资料库、ACSM 2026、NHS 与 Mayo Clinic，仅供健康成年人参考，非医疗建议。</Hint>
+          </InfoTip>
+        </View>
         {preview && (
           <Hint>
             {dateLabel(date)}　{date > today() ? '训练当天可记录。' : '往期记录请查看日志。'}
@@ -234,12 +252,6 @@ export default function SessionScreen({ date, onWeek, onHistory, onNext }: Props
           <Link label="查看训练日志" onPress={onHistory} arrow />
         </View>
       </Card>
-      {planOpen && (
-        <Hint>
-          预计时间含热身、休息和放松。动作参考 Body 资料库、ACSM 2026、NHS 和 Mayo
-          Clinic。仅供健康成年人参考，非医疗建议。
-        </Hint>
-      )}
     </View>
   );
 }
@@ -293,10 +305,22 @@ function SetEditor({
   const invalidWeight = !/^\d+([.,]\d{1,2})?$/.test(kg) || Number(kg.replace(',', '.')) > 500;
   const max = x.unit === '秒' ? 7200 : 300;
   const invalidReps = !/^\d+$/.test(reps) || Number(reps) < 1 || Number(reps) > max;
+  const repStep = x.unit === '秒' ? 5 : 1;
+
+  function stepReps(delta: number) {
+    const cur = /^\d+$/.test(reps) ? Number(reps) : x.reps;
+    setReps(String(Math.min(max, Math.max(1, cur + delta))));
+  }
+  function stepKg(delta: number) {
+    const parsed = Number(kg.replace(',', '.'));
+    const cur = Number.isFinite(parsed) ? parsed : previousKg;
+    setKg(String(Math.min(500, Math.max(0, Number((cur + delta).toFixed(2))))));
+  }
+
   return (
     <>
       {resting && (
-        <View style={[between, s.wrap]}>
+        <View style={[between, s.restCard]}>
           <View style={[row, { gap: 8 }]}>
             <Timer color={C.blue} size={22} />
             <Text style={s.blue}>组间休息</Text>
@@ -307,27 +331,25 @@ function SetEditor({
           <Link label="结束休息" onPress={onSkip} />
         </View>
       )}
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 4 }}>
         <Text style={s.copy}>
           <Text style={s.blue}>要点　</Text>
           {x.tip}
         </Text>
-        <Text style={s.copy}>
-          <Text style={{ fontWeight: '700' }}>注意避坑　</Text>
-          {x.mistake}
-        </Text>
+        <Hint>注意：{x.mistake}</Hint>
       </View>
       <View style={[between, s.wrap]}>
-        <View style={{ gap: 4 }}>
+        <View style={{ gap: 2 }}>
           <Text style={[s.copy, { fontWeight: '700', fontSize: 18 }]}>
             目标 {target(x)}{' '}
-            <Text style={{ fontWeight: '400', fontSize: 15, color: C.muted }}>· 休息 {x.rest} 秒</Text>
+            <Text style={{ fontWeight: '500', fontSize: 14, color: C.muted }}>· 休 {x.rest} 秒</Text>
           </Text>
           <Hint>
             {x.muscle} · {x.weight}
           </Hint>
         </View>
         <Tap
+          haptic="selection"
           onPress={() => setSwap(!swap)}
           style={[row, { gap: 6, minHeight: 44 }]}
           accessibilityState={{ expanded: swap }}
@@ -344,39 +366,77 @@ function SetEditor({
       )}
       {!resting && (
         <>
-          <View style={[row, { flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 }]}>
+          <View style={[row, { flexWrap: 'wrap', alignItems: 'flex-start', gap: 10 }]}>
             <View style={s.field}>
               <Hint>{x.unit === '次' ? '实际次数' : '实际秒数'}</Hint>
-              <TextInput
-                accessibilityLabel={x.unit === '次' ? '实际次数' : '实际秒数'}
-                value={reps}
-                onChangeText={setReps}
-                style={[figures, s.value]}
-                selectTextOnFocus
-                keyboardType="number-pad"
-              />
+              <View style={s.stepperBox}>
+                <Tap
+                  haptic="selection"
+                  accessibilityLabel={x.unit === '次' ? '减少次数' : '减少秒数'}
+                  onPress={() => stepReps(-repStep)}
+                  style={s.miniStep}
+                >
+                  <Minus size={16} color={C.blue} />
+                </Tap>
+                <TextInput
+                  accessibilityLabel={x.unit === '次' ? '实际次数' : '实际秒数'}
+                  value={reps}
+                  onChangeText={setReps}
+                  style={[figures, s.value]}
+                  selectTextOnFocus
+                  keyboardType="number-pad"
+                />
+                <Tap
+                  haptic="selection"
+                  accessibilityLabel={x.unit === '次' ? '增加次数' : '增加秒数'}
+                  onPress={() => stepReps(repStep)}
+                  style={s.miniStep}
+                >
+                  <Plus size={16} color={C.blue} />
+                </Tap>
+              </View>
             </View>
             {x.unit === '次' && (
               <View style={s.field}>
                 <Hint>总负重（kg）</Hint>
-                <TextInput
-                  accessibilityLabel="总负重（kg）"
-                  value={kg}
-                  onChangeText={setKg}
-                  style={[figures, s.value]}
-                  selectTextOnFocus
-                  keyboardType="decimal-pad"
-                />
+                <View style={s.stepperBox}>
+                  <Tap
+                    haptic="selection"
+                    accessibilityLabel="减少负重"
+                    onPress={() => stepKg(-2.5)}
+                    style={s.miniStep}
+                  >
+                    <Minus size={16} color={C.blue} />
+                  </Tap>
+                  <TextInput
+                    accessibilityLabel="总负重（kg）"
+                    value={kg}
+                    onChangeText={setKg}
+                    style={[figures, s.value]}
+                    selectTextOnFocus
+                    keyboardType="decimal-pad"
+                  />
+                  <Tap
+                    haptic="selection"
+                    accessibilityLabel="增加负重"
+                    onPress={() => stepKg(2.5)}
+                    style={s.miniStep}
+                  >
+                    <Plus size={16} color={C.blue} />
+                  </Tap>
+                </View>
               </View>
             )}
           </View>
           {invalidReps ? (
-            <Text accessibilityRole="alert" style={s.alert}>请输入 1 到 {max} 之间的整数。</Text>
+            <StatusBanner tone="danger" role="alert" text={`请输入 1 到 ${max} 之间的整数。`} />
           ) : (
             invalidWeight && (
-              <Text accessibilityRole="alert" style={s.alert}>
-                负重请填 0 到 500 之间的数，可保留两位小数。徒手填 0。
-              </Text>
+              <StatusBanner
+                tone="danger"
+                role="alert"
+                text="负重请填 0 到 500 之间的数，可保留两位小数。徒手填 0。"
+              />
             )
           )}
           <Button
@@ -389,13 +449,11 @@ function SetEditor({
           />
         </>
       )}
-      {onEnd ? (
+      {onEnd && (
         <View style={[between, s.wrap]}>
           <Link label="撤销上一组" onPress={onUndo} />
           <Link label="提前结束" onPress={() => onEnd({ reps, kg })} />
         </View>
-      ) : (
-        <Hint>先热身，再按实际完成量记录。</Hint>
       )}
     </>
   );
@@ -406,11 +464,12 @@ function ActionRow({ exercise: x, active, count }: { exercise: Exercise; active:
   return (
     <View style={s.entry}>
       <Tap
+        haptic="selection"
         style={[row, { gap: 12 }]}
         onPress={() => setExpanded(!expanded)}
         accessibilityState={{ expanded }}
       >
-        <View style={{ flex: 1, gap: 4 }}>
+        <View style={{ flex: 1, gap: 3 }}>
           <Text style={[s.copy, { color: active ? C.blue : C.ink, fontWeight: '600' }]}>
             {x.name}
             {active ? '　当前' : ''}
@@ -423,7 +482,7 @@ function ActionRow({ exercise: x, active, count }: { exercise: Exercise; active:
         {expanded ? <ChevronUp color={C.muted} size={18} /> : <ChevronDown color={C.muted} size={18} />}
       </Tap>
       {expanded && (
-        <View style={{ gap: 5 }}>
+        <View style={{ gap: 4 }}>
           <Hint>
             {x.muscle} · {x.weight} · 休息 {x.rest} 秒
           </Hint>
@@ -458,7 +517,7 @@ function Feedback({
       <Hint>
         已记录 {done} / {total} 组
       </Hint>
-      <Options values={['轻松', '适中', '很累']} value={fatigue} select={setFatigue} />
+      <ChoiceChips values={['轻松', '适中', '很累'] as const} value={fatigue} onPick={setFatigue} />
       <Button variant="danger" label="有疼痛或不适" onPress={onPain} />
       <Button label="没有不适，结束训练" onPress={() => onFinish(fatigue)} />
       <Link label={done === total ? '撤销最后一组' : '继续训练'} onPress={onBack} />
@@ -488,9 +547,10 @@ function PainForm({ date }: { date: string }) {
   return (
     <Card>
       <Title style={{ color: C.red }}>已停止训练</Title>
-      <Text style={s.copy}>
-        如果胸痛、气促、晕厥、突然麻木无力、关节剧痛或无法负重，请立即就医。紧急情况请拨打当地急救电话。
-      </Text>
+      <StatusBanner
+        tone="danger"
+        text="如果胸痛、气促、晕厥、突然麻木无力、关节剧痛或无法负重，请立即就医。紧急情况请拨打当地急救电话。"
+      />
       <Button
         variant="danger"
         label="有以上情况，暂停所有计划"
@@ -499,62 +559,57 @@ function PainForm({ date }: { date: string }) {
         }}
       />
       <Text style={s.copy}>哪里不舒服？</Text>
-      <Options values={areas} value={area} select={setArea} />
+      <ChoiceChips values={areas} value={area} onPick={setArea} />
       {!!area && (
         <>
           <Text style={s.copy}>疼痛有多强？</Text>
-          <Hint>选好后就会记录，并在「身体」标记受限。恢复运动前请先接受专业评估。</Hint>
-          <Options values={['轻微', '明显', '剧烈']} select={submit} />
+          <Hint>选好后记录受限部位，恢复运动前请先接受专业评估。</Hint>
+          <ChoiceChips values={['轻微', '明显', '剧烈'] as const} onPick={submit} />
         </>
       )}
     </Card>
   );
 }
 
-function Options<T extends string>({
-  values,
-  value,
-  select,
-}: {
-  values: T[];
-  value?: T;
-  select: (option: T) => void;
-}) {
-  return (
-    <View style={[row, s.wrap]}>
-      {values.map((option) => (
-        <Tap
-          key={option}
-          accessibilityState={{ selected: option === value }}
-          onPress={() => select(option)}
-          style={[s.option, { backgroundColor: value === option ? C.blue : C.bg }]}
-        >
-          <Text style={{ fontSize: 16, fontWeight: '600', color: value === option ? 'white' : C.ink }}>
-            {option}
-          </Text>
-        </Tap>
-      ))}
-    </View>
-  );
-}
-
 const s = StyleSheet.create({
-  stack: { gap: 16 },
+  stack: { gap: 14 },
   wrap: { flexWrap: 'wrap', gap: 8 },
-  copy: { fontSize: 16, lineHeight: 24, color: C.ink },
-  blue: { fontSize: 16, color: C.blue, fontWeight: '600' },
-  alert: { fontSize: 16, color: C.red, fontWeight: '600' },
-  track: { backgroundColor: C.line, borderRadius: 4, overflow: 'hidden' },
-  entry: { borderTopWidth: 1, borderColor: C.line, gap: 10, paddingTop: 12 },
-  field: { flexGrow: 1, flexBasis: 116, minWidth: 0, gap: 6 },
-  value: { ...fieldStyle, fontSize: 22, lineHeight: 30 },
-  option: {
-    flexGrow: 1,
-    minWidth: 54,
+  copy: { fontSize: 16, lineHeight: 23, color: C.ink },
+  meta: { fontSize: 14, color: C.muted, fontWeight: '500' },
+  blue: { fontSize: 15, color: C.blue, fontWeight: '600' },
+  alert: { fontSize: 15, color: C.red, fontWeight: '600' },
+  restCard: {
+    flexWrap: 'wrap',
+    gap: 8,
+    backgroundColor: C.pale,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+  },
+  entry: { borderTopWidth: 1, borderColor: C.line, gap: 8, paddingTop: 12 },
+  field: { flexGrow: 1, flexBasis: 136, minWidth: 0, gap: 6 },
+  stepperBox: {
+    ...row,
+    backgroundColor: C.bg,
+    borderRadius: radius.md,
+    paddingHorizontal: 4,
+    gap: 2,
+  },
+  miniStep: {
+    width: 38,
+    minWidth: 38,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
-    minHeight: 46,
-    borderRadius: 12,
+    borderRadius: radius.sm,
+  },
+  value: {
+    ...fieldStyle,
+    flex: 1,
+    textAlign: 'center',
+    paddingHorizontal: 4,
+    fontSize: 22,
+    lineHeight: 28,
+    backgroundColor: 'transparent',
   },
 });

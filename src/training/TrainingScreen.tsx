@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, History, Play } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, History, Play } from 'lucide-react-native';
 import { useBody } from '../store/body';
 import type { Profile } from '../types';
-import { between, Button, C, Card, figures, Hint, row, Tap, Title } from '../ui';
+import { ChoiceChips } from '../components/ui/ChoiceChips';
+import { Collapsible } from '../components/ui/Collapsible';
+import { between, Button, C, Card, figures, Hint, radius, row, Tap, Title } from '../ui';
 import { goals } from '../utils/calculations';
 import { addDays, dateLabel, localDate, today } from '../utils/date';
 import { dayGap, trainingWeek, undoAdjustment, type TrainingLog } from './model';
@@ -48,7 +50,7 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
         </Tap>
       </View>
       <Card style={{ gap: 0, paddingVertical: 10 }}>
-        <View style={[between, s.wrap, { paddingVertical: 12 }]}>
+        <View style={[between, s.wrap, { paddingVertical: 10 }]}>
           <Tap
             accessibilityLabel="上一周"
             disabled={base <= 0}
@@ -57,8 +59,8 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
           >
             <ChevronLeft color={C.ink} size={20} />
           </Tap>
-          <View style={{ alignItems: 'center', gap: 4, flex: 1 }}>
-            <Title style={[figures, { fontSize: 17 }]}>
+          <View style={{ alignItems: 'center', gap: 3, flex: 1 }}>
+            <Title style={[figures, { fontSize: 16 }]}>
               {short(first)} – {short(days[6].day)}
             </Title>
             <Hint>
@@ -79,16 +81,16 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
           const actionable = current && !item.completed && !item.rest && !item.stopped;
           const status = item.stopped ? '已停止' : item.started ? '' : item.day < now ? '未记录' : '';
           return (
-            <Tap key={item.day} style={[row, s.day]} onPress={() => onMode('session', item.day)}>
+            <Tap haptic="selection" key={item.day} style={[row, s.day]} onPress={() => onMode('session', item.day)}>
               <View style={[s.date, current && { backgroundColor: C.blue }]}>
-                <Text style={{ color: current ? 'white' : C.muted, fontSize: 15, fontWeight: '600' }}>
+                <Text style={{ color: current ? C.onPrimary : C.muted, fontSize: 13, fontWeight: '600' }}>
                   {current ? '今天' : '周' + '日一二三四五六'[localDate(item.day).getDay()]}
                 </Text>
-                <Text style={[figures, { fontSize: 18, color: current ? 'white' : C.ink }]}>
+                <Text style={[figures, { fontSize: 18, color: current ? C.onPrimary : C.ink }]}>
                   {item.day.slice(-2)}
                 </Text>
               </View>
-              <View style={{ flex: 1, gap: 4 }}>
+              <View style={{ flex: 1, gap: 3 }}>
                 <Text style={[s.name, { color: current ? C.blue : item.rest ? C.muted : C.ink }]}>
                   {item.title}
                 </Text>
@@ -106,9 +108,9 @@ function Week({ date, onMode }: Omit<Props, 'mode'>) {
                   <Play size={14} fill={C.blue} color={C.blue} />
                 </View>
               ) : item.completed ? (
-                <Check accessibilityLabel="已结束" color={C.green} size={21} />
+                <Check accessibilityLabel="已结束" color={C.green} size={20} />
               ) : (
-                <View style={row}>
+                <View style={[row, { gap: 4 }]}>
                   {!item.rest && !!status && <Hint>{status}</Hint>}
                   <ChevronRight size={18} color={C.muted} />
                 </View>
@@ -137,7 +139,7 @@ function Conditions({
   const generic = skipped.includes(3);
   const matches = !generic && !skipped.includes(2) && count === days && min === minutes && max === minutes;
   return (
-    <View style={[s.divider, { gap: 5, paddingTop: 14, paddingBottom: 6 }]}>
+    <View style={[s.divider, { gap: 4, paddingTop: 12, paddingBottom: 4 }]}>
       {matches ? (
         <Text style={s.name}>
           本周 {count} 天 · 每次约 {duration} 分钟
@@ -150,7 +152,7 @@ function Conditions({
           <Text style={s.name}>安排　{count ? `${count} 天 · 每次约 ${duration} 分钟` : '暂无可用课程'}</Text>
         </>
       )}
-      {generic && <Hint>健康限制待确认，暂用初学徒手通用计划。请先补齐档案，确认适合运动再开始。</Hint>}
+      {generic && <Hint>健康限制待确认，暂用初学徒手通用计划。</Hint>}
       {!!restrictions.length && (
         <Hint>
           已避开涉及{restrictions.join('、')}的动作。
@@ -160,16 +162,8 @@ function Conditions({
       )}
       {!!stopped && <Hint>另有 {stopped} 次训练已停止。</Hint>}
       {retained && <Hint>档案已变更，原有训练记录已保留。</Hint>}
-      <Tap
-        style={[between, { minHeight: 48 }]}
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-      >
-        <Text style={s.link}>训练条件</Text>
-        {open ? <ChevronUp color={C.blue} size={18} /> : <ChevronDown color={C.blue} size={18} />}
-      </Tap>
-      {open && (
-        <View style={{ gap: 4, paddingBottom: 10 }}>
+      <Collapsible label="训练条件" accent open={open} onToggle={() => setOpen(!open)}>
+        <View style={{ gap: 4, paddingBottom: 8 }}>
           <Hint>
             目标　{goals[profile.goal]}
             {skipped.includes(1) ? '（待确认）' : ''}
@@ -189,7 +183,7 @@ function Conditions({
           </Hint>
           {!!week.equipment.length && <Hint>计划用到　{week.equipment.map(equipmentLabel).join('、')}</Hint>}
         </View>
-      )}
+      </Collapsible>
     </View>
   );
 }
@@ -236,22 +230,7 @@ function Logbook({ onBack }: { onBack: () => void }) {
         </Card>
       ) : (
         <>
-          <View style={[row, s.wrap]}>
-            {muscles.map((muscle) => (
-              <Tap
-                key={muscle}
-                onPress={() => setFilter(muscle)}
-                accessibilityState={{ selected: muscle === filter }}
-                style={[s.filter, { backgroundColor: muscle === filter ? C.blue : 'white' }]}
-              >
-                <Text
-                  style={{ color: muscle === filter ? 'white' : C.muted, fontWeight: '600', fontSize: 16 }}
-                >
-                  {muscle}
-                </Text>
-              </Tap>
-            ))}
-          </View>
+          <ChoiceChips compact showCheck={false} values={muscles} value={filter} onPick={setFilter} />
           <Card>
             <View style={[between, s.wrap]}>
               <Tap
@@ -262,8 +241,8 @@ function Logbook({ onBack }: { onBack: () => void }) {
               >
                 <ChevronLeft color={C.ink} size={20} />
               </Tap>
-              <View style={{ alignItems: 'center', gap: 3, flex: 1 }}>
-                <Title style={{ fontSize: 17 }}>{period === 0 ? '近 4 周训练量' : '训练量'}</Title>
+              <View style={{ alignItems: 'center', gap: 2, flex: 1 }}>
+                <Title style={{ fontSize: 16 }}>{period === 0 ? '近 4 周训练量' : '训练量'}</Title>
                 <Hint style={{ textAlign: 'center' }}>
                   {begin.slice(0, 4)}/{short(begin)} – {short(end)}
                 </Hint>
@@ -279,17 +258,17 @@ function Logbook({ onBack }: { onBack: () => void }) {
             </View>
             <View style={[row, { alignItems: 'flex-end', gap: 10 }]}>
               {weeks.map(({ start, count }) => (
-                <View key={start} style={{ flex: 1, alignItems: 'center', gap: 7 }}>
+                <View key={start} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
                   <Text style={s.name}>{count} 组</Text>
                   <View
                     style={{
                       backgroundColor: count ? C.blue : C.line,
                       height: Math.max(2, (76 * count) / max),
                       width: '62%',
-                      borderRadius: 5,
+                      borderRadius: radius.xs,
                     }}
                   />
-                  <Text accessibilityLabel={short(start) + ' 起'} style={{ color: C.muted, fontSize: 15 }}>
+                  <Text accessibilityLabel={short(start) + ' 起'} style={{ color: C.muted, fontSize: 13 }}>
                     {short(start)}
                   </Text>
                 </View>
@@ -304,11 +283,12 @@ function Logbook({ onBack }: { onBack: () => void }) {
               return (
                 <View key={date} style={i ? s.divider : undefined}>
                   <Tap
-                    style={[between, { gap: 10, paddingVertical: 16 }]}
+                    haptic="selection"
+                    style={[between, { gap: 10, paddingVertical: 14 }]}
                     onPress={() => setOpen(open === date ? '' : date)}
                     accessibilityState={{ expanded: open === date }}
                   >
-                    <View style={{ flex: 1, gap: 5 }}>
+                    <View style={{ flex: 1, gap: 4 }}>
                       <Text style={s.name}>{log.title}</Text>
                       <View style={[row, s.wrap]}>
                         <Hint>
@@ -329,7 +309,7 @@ function Logbook({ onBack }: { onBack: () => void }) {
                       {!!log.adjustment?.delta && !log.adjustment.undone && (
                         <Button
                           label="撤销调整"
-                          style={{ marginBottom: 16 }}
+                          style={{ marginBottom: 14 }}
                           variant="soft"
                           onPress={() => patch({ training: undoAdjustment(training, date) })}
                         />
@@ -356,7 +336,7 @@ export function LogDetails({ log, filter = '全部' }: { log: TrainingLog; filte
           ? '因疼痛停止 · ' + log.pain.area + ' · ' + log.pain.level
           : '已停止';
   return (
-    <View style={{ gap: 10, paddingBottom: 12 }}>
+    <View style={{ gap: 8, paddingBottom: 12 }}>
       <Hint>
         {status}　整课记录 {log.sets.length} / {log.total} 组
       </Hint>
@@ -364,7 +344,7 @@ export function LogDetails({ log, filter = '全部' }: { log: TrainingLog; filte
         (set, i) =>
           (filter === '全部' || set.muscle === filter) && (
             <View key={i} style={[between, s.wrap]}>
-              <Text style={{ color: C.ink, fontSize: 16 }}>
+              <Text style={{ color: C.ink, fontSize: 15 }}>
                 {i + 1}. {set.name}
               </Text>
               <Hint>
@@ -380,28 +360,27 @@ export function LogDetails({ log, filter = '全部' }: { log: TrainingLog; filte
 }
 
 const s = StyleSheet.create({
-  stack: { gap: 16 },
+  stack: { gap: 14 },
   wrap: { flexWrap: 'wrap', gap: 8 },
   arrow: {
     width: 44,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
+    borderRadius: radius.md,
     backgroundColor: C.bg,
   },
-  link: { fontWeight: '600', color: C.blue, fontSize: 16 },
-  name: { fontSize: 17, fontWeight: '600', color: C.ink },
-  day: { minHeight: 76, gap: 12, paddingVertical: 10, borderTopWidth: 1, borderColor: C.line },
+  link: { fontWeight: '600', color: C.blue, fontSize: 15 },
+  name: { fontSize: 16, fontWeight: '600', color: C.ink },
+  day: { minHeight: 72, gap: 12, paddingVertical: 10, borderTopWidth: 1, borderColor: C.line },
   date: {
     minWidth: 46,
-    minHeight: 52,
-    borderRadius: 14,
+    minHeight: 50,
+    borderRadius: radius.md,
     gap: 2,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: C.bg,
   },
   divider: { borderTopWidth: 1, borderColor: C.line },
-  filter: { borderRadius: 12, justifyContent: 'center', paddingHorizontal: 14, minHeight: 44 },
 });

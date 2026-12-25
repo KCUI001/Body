@@ -18,7 +18,7 @@ import { useWebDialog } from '../components/Dialog';
 import { EASE_OUT, Motion, nativeDriver } from '../components/Motion';
 import { useBody } from '../store/body';
 import { memberRole, type Member } from '../store/family';
-import { between, C, row } from '../ui';
+import { between, C, radius, row, shadows } from '../ui';
 import { OpenTab } from './TabHost';
 
 // Names are optional and need not be unique. Always use the member ID for operations.
@@ -91,8 +91,8 @@ function MemberTrigger({
           <Text style={{ color: C.ink, fontSize: 12, marginLeft: 5 }}>▼</Text>
         </View>
         <View style={[row, s.badge]}>
-          <UserRound size={13} color="#08796B" />
-          <Text style={{ fontSize: 12, color: '#08796B', fontWeight: '600', flexShrink: 1 }}>
+          <UserRound size={13} color={C.badgeMintText} />
+          <Text style={{ fontSize: 12, color: C.badgeMintText, fontWeight: '600', flexShrink: 1 }}>
             {current ? memberRole(current.id) : '示例体验'}
           </Text>
         </View>
@@ -389,7 +389,7 @@ function MemberList({
         <Text
           accessibilityRole="alert"
           onLayout={() => scroll.current?.scrollTo({ y: 0, animated: false })}
-          style={{ color: '#FFB4AB', fontSize: 15, paddingVertical: 12 }}
+          style={{ color: C.popoverAlert, fontSize: 14, paddingVertical: 12 }}
         >
           {unsaved
             ? '有记录尚未保存，请关闭列表并重试保存。'
@@ -421,8 +421,8 @@ function MemberList({
               <Text style={s.memberName}>{member.label}</Text>
               {memberRole(member.id) === '主用户' && (
                 <View style={[row, s.owner]}>
-                  <UserRound size={13} color="#70E6D4" />
-                  <Text style={{ color: '#70E6D4', fontSize: 12 }}>主用户</Text>
+                  <UserRound size={13} color={C.popoverAccent} />
+                  <Text style={{ color: C.popoverAccent, fontSize: 12 }}>主用户</Text>
                 </View>
               )}
             </View>
@@ -440,7 +440,7 @@ function MemberList({
         <View style={{ width: 36, alignItems: 'center' }}>
           <Plus size={21} color="white" />
         </View>
-        <Text style={{ color: 'white', fontSize: 17, flex: 1 }}>{add}</Text>
+        <Text style={{ color: C.onPrimary, fontSize: 16, flex: 1 }}>{add}</Text>
       </Pressable>
       <Text style={s.explanation}>
         {demo
@@ -452,12 +452,12 @@ function MemberList({
 }
 
 const s = StyleSheet.create({
-  name: { fontSize: 19, fontWeight: '700', color: C.ink },
-  entryAction: { color: '#70E6D4', fontSize: 15, fontWeight: '600', flexShrink: 0 },
-  explanation: { fontSize: 14, color: '#C0C6D0', paddingVertical: 13 },
+  name: { fontSize: 18, fontWeight: '700', color: C.ink },
+  entryAction: { color: C.popoverAccent, fontSize: 15, fontWeight: '600', flexShrink: 0 },
+  explanation: { fontSize: 13, color: C.popoverMuted, paddingVertical: 12 },
   memberName: {
-    color: 'white',
-    fontSize: 17,
+    color: C.onPrimary,
+    fontSize: 16,
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
@@ -466,36 +466,32 @@ const s = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
     gap: 3,
-    borderRadius: 10,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: '#65C6B9',
-    backgroundColor: '#E3F8F4',
+    borderColor: C.badgeMintBorder,
+    backgroundColor: C.badgeMintBg,
     paddingHorizontal: 6,
     paddingVertical: 1,
   },
   panel: {
-    borderRadius: 18,
-    backgroundColor: '#1E2229',
-    shadowColor: '#101622',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.19,
-    shadowRadius: 14,
-    elevation: 8,
+    borderRadius: radius.lg,
+    backgroundColor: C.popoverBg,
+    ...shadows.popover,
   },
   entry: {
     ...row,
     gap: 10,
-    minHeight: 56,
+    minHeight: 54,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#383E47',
+    borderBottomColor: C.popoverBorder,
   },
   owner: {
     gap: 3,
-    borderColor: '#348B82',
-    borderRadius: 9,
+    borderColor: C.popoverOwnerBorder,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 2,
   },
 });

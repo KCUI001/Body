@@ -11,7 +11,8 @@ import { answerFor, coachContext, questions, type Action, type Context, type Rep
 import { warnings } from '../utils/safety';
 import { profileRisk } from '../utils/calculations';
 import { today, dateLabel } from '../utils/date';
-import { Button, C, Card, Title, Hint, Link, Tap, between, row, fieldStyle } from '../ui';
+import { Button, C, Card, Title, Hint, Link, Tap, between, row, fieldStyle, radius } from '../ui';
+import { StatusBanner } from './ui/StatusBanner';
 
 export function StopNotice({ setup }: { setup: () => void }) {
   const profile = useBody((s) => s.profile);
@@ -22,7 +23,7 @@ export function StopNotice({ setup }: { setup: () => void }) {
     <Card>
       <ShieldAlert color={C.red} size={30} />
       <Title style={{ color: C.red }}>已暂停训练和饮食建议</Title>
-      <Text accessibilityRole="alert" style={{ color: C.red, lineHeight: 26, fontSize: 17 }}>
+      <Text accessibilityRole="alert" style={{ color: C.red, lineHeight: 24, fontSize: 16 }}>
         {warnings[risk || 'special']}
       </Text>
       <Hint>在「身体」查看或记录受限部位。</Hint>
@@ -205,12 +206,12 @@ function Conversation({
         style={{
           maxWidth: 500,
           width: '100%',
-          maxHeight: '98%',
-          backgroundColor: 'white',
-          paddingVertical: 20,
+          maxHeight: '96%',
+          backgroundColor: C.surface,
+          paddingVertical: 18,
           paddingHorizontal: width < 360 ? 14 : 20,
-          gap: 14,
-          borderRadius: 22,
+          gap: 12,
+          borderRadius: radius.lg,
         }}
       >
         <View style={between}>
@@ -239,7 +240,7 @@ function Conversation({
               {answer ? (
                 <View style={{ gap: 12 }}>
                   <Hint>你问：{answer.question}</Hint>
-                  {answer.warning && <Hint style={{ color: C.red }}>{answer.warning}</Hint>}
+                  {answer.warning && <StatusBanner tone="danger" text={answer.warning} />}
                   <Text style={{ fontSize: 16, color: C.ink, lineHeight: 26 }}>{answer.text}</Text>
                   {answer.action && (
                     <Button label={answer.action.label} disabled={!!text.trim()} onPress={adopt} />
@@ -281,19 +282,19 @@ function Conversation({
                         style={{
                           maxWidth: '100%',
                           minHeight: 44,
-                          paddingHorizontal: 13,
-                          paddingVertical: 12,
-                          borderRadius: 24,
+                          paddingHorizontal: 14,
+                          paddingVertical: 10,
+                          borderRadius: radius.full,
                           backgroundColor: C.pale,
                         }}
                       >
-                        <Text style={{ color: '#254FBF', fontSize: 16 }}>{q}</Text>
+                        <Text style={{ color: C.blueStrong, fontSize: 15, fontWeight: '500' }}>{q}</Text>
                       </Tap>
                     ))}
                   </View>
                 </>
               )}
-              <Hint>本机问答不保存对话 · 非医疗建议，急症请联系当地急救服务。</Hint>
+              <Hint style={{ fontSize: 12 }}>本机问答不留存对话 · 急症请立即就医</Hint>
             </>
           )}
         </ScrollView>

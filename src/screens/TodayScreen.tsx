@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import {
   ArrowRight,
+  Camera,
   Scale,
   Check,
   ChevronLeft,
@@ -19,10 +20,11 @@ import { Meal, meals, totals } from '../food/model';
 import { mealDisplay, nutrients } from '../food/nutritionDisplay';
 import { MeasurementEditor } from '../metrics/BodyScreen';
 import { Bowl } from '../components/Bowl';
+import { AnimatedProgressBar } from '../components/ui/AnimatedProgressBar';
 import { useBody, Habit } from '../store/body';
 import { addDays, localDate, today, weekOf, dateLabel } from '../utils/date';
 import { completeness, missing, targetsFor } from '../utils/calculations';
-import { Card, Title, C, Tap, Hint, Link, FigureStyle, row, between } from '../ui';
+import { Card, Title, C, Tap, Hint, Link, FigureStyle, radius, row, between } from '../ui';
 
 type Props = {
   currentDay: string;
@@ -30,13 +32,15 @@ type Props = {
   setDate: (d: string) => void;
   train: (session: boolean) => void;
   eat: (m?: Meal) => void;
+  onPhotoMeal?: (m: Meal) => void;
   setup: () => void;
 };
 const habits = [
-  ['饮水', Droplets, '#3383EE', '#E8F3FF'],
-  ['拉伸', PersonStanding, '#E7792E', '#FFF1E4'],
-  ['睡眠', Moon, '#8054D7', '#F1EDFF'],
+  ['饮水', Droplets, C.habitWater, C.habitWaterSoft],
+  ['拉伸', PersonStanding, C.habitStretch, C.habitStretchSoft],
+  ['睡眠', Moon, C.habitSleep, C.habitSleepSoft],
 ] as const;
+
 function useLayout() {
   const { width, fontScale } = useWindowDimensions();
   return {
@@ -88,41 +92,40 @@ const Training = React.memo(function Training({
   const primary = now && !t.rest && !ended;
   const inline = primary && !enlarged;
   return (
-    <Card elevated style={[inline && between, { gap: 8, padding: small ? 12 : 18 }]}>
+    <Card elevated style={[inline && between, { gap: 8, padding: small ? 14 : 18 }]}>
       <View style={[{ gap: 3 }, inline && { flex: 1, minWidth: 0 }]}>
         {ended && (
-          <Text style={[s.detail, { color: t.completed ? C.green : C.red }]}>
+          <Text style={[s.meta, { color: t.completed ? C.green : C.red, fontWeight: '600' }]}>
             {t.completed ? '训练已结束' : '训练已停止'}
           </Text>
         )}
-        <View style={inline ? { gap: 3 } : [between, s.wrap]}>
+        <View style={inline ? { gap: 2 } : [between, s.wrap]}>
           <Text accessibilityRole="header" style={[s.heading, paused && { color: C.red }]}>
             {t.title}
           </Text>
           {!t.rest && (
-            <Text style={s.detail}>
+            <Text style={s.meta}>
               {t.started ? '已完成 ' + t.done + ' / ' + t.total + ' 组' : t.minutes + ' 分钟'}
             </Text>
           )}
         </View>
-        {t.rest && (
-          <Text style={[s.detail, paused && { color: C.red }]}>
-            {t.title === '休息日' ? '给身体一点恢复时间。' : t.note}
-          </Text>
+        {t.rest && t.title !== '休息日' && (
+          <Text style={[s.meta, paused && { color: C.red }]}>{t.note}</Text>
         )}
-        {t.stopped && <Text style={[s.detail, { color: C.red }]}>{t.note}</Text>}
+        {t.stopped && <Text style={[s.meta, { color: C.red }]}>{t.note}</Text>}
       </View>
       <Tap
+        haptic="light"
         style={[
           row,
           s.action,
           { backgroundColor: primary ? C.blue : C.pale },
-          inline && { paddingHorizontal: 12 },
+          inline && { paddingHorizontal: 14 },
         ]}
         onPress={() => train(!t.rest)}
       >
-        {primary && <Play size={16} color="white" fill="white" />}
-        <Text style={{ color: primary ? 'white' : C.blue, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
+        {primary && <Play size={16} color={C.onPrimary} fill={C.onPrimary} />}
+        <Text style={{ color: primary ? C.onPrimary : C.blue, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
           {label}
         </Text>
         {!primary && <ArrowRight size={17} color={C.blue} />}
@@ -131,42 +134,53 @@ const Training = React.memo(function Training({
   );
 });
 
-function MealShortcut({ date, currentDay, eat, rest }: Day & Pick<Props, 'eat'> & { rest: boolean }) {
-  const food = useBody((s) => s.food);
-  const profile = useBody((s) => s.profile);
+function MealShortcut({
+  date,
+  currentDay,
+  eat,
+  onPhotoMeal,
+  rest: _rest,
+}: Day & Pick<Props, 'eat' | 'onPhotoMeal'> & { rest: boolean }) {
   const [choice, choose] = useState<Meal>();
   const hour = new Date().getHours();
   const meal = choice ?? (hour < 11 ? '早餐' : hour < 17 ? '午餐' : '晚餐');
-  const eaten = totals(food, date).kcal;
-  const target = targetsFor(profile, rest);
-  const remaining = target ? target.kcal - eaten : null;
-  const format = (kcal: number) => kcal.toLocaleString('en-US');
   return (
-    <Card style={{ gap: 4, padding: 12 }}>
-      <Text accessibilityRole="header" style={s.heading}>
-        {date === currentDay ? '记这一餐' : '补记这一餐'}
-      </Text>
-      <Text style={s.detail}>
-        已摄入 {format(eaten)}{'\u00a0'}千卡
-        {remaining === null
-          ? ' · 暂无营养目标'
-          : ' · ' + (remaining < 0 ? '超出 ' : '还可摄入 ') + format(Math.abs(remaining)) + '\u00a0千卡'}
-      </Text>
-      <View style={[row, { flexWrap: 'wrap', gap: 4 }]}>
-        {meals.map((option) => (
+    <Card style={{ gap: 10, padding: 14 }}>
+      <View style={[between, { gap: 8 }]}>
+        <Text accessibilityRole="header" style={s.heading}>
+          {date === currentDay ? '记这一餐' : '补记这一餐'}
+        </Text>
+        {onPhotoMeal && (
           <Tap
-            key={option}
-            accessibilityState={{ selected: meal === option }}
-            onPress={() => choose(option)}
-            style={[s.mealOption, meal === option && { backgroundColor: C.pale }]}
+            haptic="light"
+            accessibilityLabel="拍照记餐"
+            onPress={() => onPhotoMeal(meal)}
+            style={s.cameraPill}
           >
-            <Text style={{ color: meal === option ? C.blue : C.muted, fontWeight: '600', fontSize: 15 }}>
-              {option}
-            </Text>
+            <Camera size={16} color={C.blue} />
+            <Text style={{ color: C.blue, fontSize: 14, fontWeight: '700' }}>拍照 / 扫码</Text>
           </Tap>
-        ))}
+        )}
       </View>
-      <Tap style={[row, s.action, { backgroundColor: C.blue }]} onPress={() => eat(meal)}>
+      <View style={[row, { flexWrap: 'wrap', gap: 6 }]}>
+        {meals.map((option) => {
+          const active = meal === option;
+          return (
+            <Tap
+              key={option}
+              haptic="selection"
+              accessibilityState={{ selected: active }}
+              onPress={() => choose(option)}
+              style={[s.mealOption, active && s.mealOptionActive]}
+            >
+              <Text style={{ color: active ? C.blue : C.muted, fontWeight: active ? '700' : '500', fontSize: 15 }}>
+                {option}
+              </Text>
+            </Tap>
+          );
+        })}
+      </View>
+      <Tap haptic="light" style={[row, s.action, { backgroundColor: C.blue }]} onPress={() => eat(meal)}>
         <Text style={s.primaryText}>记{meal}</Text>
       </Tap>
     </Card>
@@ -178,28 +192,13 @@ function QuickWeight({ date, currentDay }: Day) {
   if (date > currentDay) return null;
   return (
     <View>
-      <Tap style={s.quick} onPress={() => measure(true)}>
+      <Tap haptic="light" style={s.quick} onPress={() => measure(true)}>
         <Scale size={18} color={C.blue} />
         <Text style={s.quickText}>记体重</Text>
       </Tap>
       {measuring && (
-        <MeasurementEditor initial={date} close={() => measure(false)} saved={() => measure(false)} />
+        <MeasurementEditor initial={date} quickWeight close={() => measure(false)} saved={() => measure(false)} />
       )}
-    </View>
-  );
-}
-
-function Progress({ fraction, color }: { fraction: number; color: string }) {
-  return (
-    <View style={{ height: 8, borderRadius: 4, backgroundColor: C.bg }}>
-      <View
-        style={{
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: color,
-          width: `${Math.min(100, fraction * 100)}%`,
-        }}
-      />
     </View>
   );
 }
@@ -226,58 +225,65 @@ const Nutrition = React.memo(function Nutrition({
   return (
     <Card
       style={{
-        padding: tiny ? 14 : small ? 17 : 24,
-        gap: small ? 12 : 20,
+        padding: tiny ? 14 : small ? 16 : 22,
+        gap: small ? 14 : 18,
         flexGrow: 1,
         justifyContent: 'space-between',
       }}
     >
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 8 }}>
         <View style={[between, s.wrap]}>
           <Title>{date === currentDay ? '今日营养' : '营养记录'}</Title>
           <Link label="饮食详情" arrow onPress={() => eat()} />
         </View>
         {remaining !== null ? (
-          <Text style={s.detail}>
-            {remaining < 0 ? '超出' : '还可摄入'}{' '}
-            <Text
-              style={[
-                figures,
-                {
-                  fontSize: tiny ? 29 : 34,
-                  lineHeight: tiny ? 38 : 44,
-                  color: remaining < 0 ? C.red : C.blue,
-                },
-              ]}
-            >
-              {Math.abs(remaining).toLocaleString('en-US')}
-            </Text>{'\u00a0'}
-            千卡
-          </Text>
+          <View style={{ gap: 2 }}>
+            <Text style={s.meta}>{remaining < 0 ? '超出' : '还可摄入'}</Text>
+            <Text style={s.meta}>
+              <Text
+                style={[
+                  figures,
+                  {
+                    fontSize: tiny ? 28 : 34,
+                    lineHeight: tiny ? 36 : 42,
+                    color: remaining < 0 ? C.red : C.blue,
+                  },
+                ]}
+              >
+                {Math.abs(remaining).toLocaleString('en-US')}
+              </Text>
+              {'\u00a0'}千卡
+            </Text>
+          </View>
         ) : (
           <Hint>暂无营养目标，仅显示实际摄入。</Hint>
         )}
-        {target && <Progress fraction={eaten.kcal / target.kcal} color={C.blue} />}
+        {target && (
+          <AnimatedProgressBar
+            fraction={eaten.kcal / Math.max(1, target.kcal)}
+            color={remaining !== null && remaining < 0 ? C.red : C.blue}
+          />
+        )}
         <View style={[between, s.wrap]}>
-          <Text style={s.unit}>
+          <Text style={s.meta}>
             已摄入 <Text style={[figures, s.num]}>{eaten.kcal.toLocaleString('en-US')}</Text>{'\u00a0'}千卡
           </Text>
           {target && (
-            <Text style={s.unit}>
+            <Text style={s.meta}>
               目标 <Text style={[figures, s.num]}>{target.kcal.toLocaleString('en-US')}</Text>{'\u00a0'}千卡
             </Text>
           )}
         </View>
       </View>
       {missingFields.length > 0 ? (
-        <Tap onPress={setup} style={{ gap: 5, minHeight: 48 }}>
+        <Tap onPress={setup} style={s.supplementCard}>
           <View style={[between, s.wrap]}>
             <Text style={{ color: C.ink, fontSize: 15, fontWeight: '600' }}>
               档案待补充 · 已填 {completeness(profile)}%
             </Text>
             <View style={[row, { gap: 4 }]}>
-              <Text style={{ color: C.blue, fontSize: 15, fontWeight: '600' }}>去补填</Text>
-              <ArrowRight color={C.blue} size={17} />
+              <Text style={{ color: C.blue, fontSize: 14, fontWeight: '600' }}>去补填</Text>
+              <ArrowRight color={C.blue} size={16} />
             </View>
           </View>
           <Hint>{missingFields.join('、')}</Hint>
@@ -285,33 +291,27 @@ const Nutrition = React.memo(function Nutrition({
       ) : (
         !target && <Link label="核对档案" arrow onPress={setup} />
       )}
-      <View style={{ flexDirection: stackMeals ? 'column' : 'row', gap: small ? 12 : 20 }}>
+      <View style={{ flexDirection: stackMeals ? 'column' : 'row', gap: small ? 12 : 18 }}>
         {nutrients.map(([key, name, color]) => (
           <View
             key={key}
-            style={{ flex: stackMeals ? undefined : 1, gap: 7, justifyContent: 'space-between' }}
+            style={{ flex: stackMeals ? undefined : 1, gap: 6, justifyContent: 'space-between' }}
           >
             <View style={[!compactMeal && between, { flexWrap: 'wrap', gap: 4 }]}>
-              <Text style={{ fontSize: 15, color: C.ink, fontWeight: '600' }}>{name}</Text>
-              <Text style={[figures, s.detail]}>{eaten[key]} 克</Text>
+              <Text style={{ fontSize: 14, color: C.ink, fontWeight: '600' }}>{name}</Text>
+              <Text style={[figures, s.meta]}>{eaten[key]} 克</Text>
             </View>
-            {target && <Progress fraction={eaten[key] / target[key]} color={color} />}
+            {target && (
+              <AnimatedProgressBar
+                height={6}
+                fraction={eaten[key] / Math.max(1, target[key])}
+                color={color}
+              />
+            )}
           </View>
         ))}
       </View>
       <View style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, gap: 10 }}>
-        <View style={[between, s.wrap]}>
-          <Text style={{ color: C.ink, fontWeight: '600', fontSize: 15 }}>三餐</Text>
-          <Text style={s.unit}>
-            {future
-              ? target
-                ? '目标（千卡）'
-                : '暂无目标'
-              : target
-                ? '已记 / 目标（千卡）'
-                : '已记（千卡）'}
-          </Text>
-        </View>
         <View style={{ flexDirection: stackMeals ? 'column' : 'row', gap: 8 }}>
           {meals.slice(0, 3).map((meal) => {
             const { kcal, target: budget, amount } = mealDisplay(meal, food.log[date]?.[meal] ?? [], target);
@@ -336,11 +336,11 @@ const Nutrition = React.memo(function Nutrition({
                   justifyContent: stackMeals ? 'flex-start' : 'center',
                 }}
               >
-                <Bowl meal={meal} size={small ? 40 : 48} />
+                <Bowl meal={meal} size={small ? 38 : 44} />
                 <View
                   style={[
                     {
-                      gap: 4,
+                      gap: 2,
                       alignItems: compactMeal ? 'center' : 'flex-start',
                       maxWidth: '100%',
                       flexShrink: 1,
@@ -350,10 +350,10 @@ const Nutrition = React.memo(function Nutrition({
                 >
                   <View style={{ ...row, gap: 4 }}>
                     <Text style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>{meal}</Text>
-                    {kcal === null && !future && <Plus color={C.blue} size={15} />}
+                    {kcal === null && !future && <Plus color={C.blue} size={14} />}
                   </View>
                   {value !== null && (
-                    <Text style={[s.unit, { textAlign: 'center', fontVariant: ['tabular-nums'] }]}>
+                    <Text style={[s.meta, { textAlign: 'center', fontVariant: ['tabular-nums'] }]}>
                       {value}
                     </Text>
                   )}
@@ -366,6 +366,7 @@ const Nutrition = React.memo(function Nutrition({
     </Card>
   );
 });
+
 const Week = React.memo(function Week({
   date,
   currentDay: now,
@@ -376,7 +377,7 @@ const Week = React.memo(function Week({
   const figures = React.useContext(FigureStyle);
   const { days, count, planned } = week;
   return (
-    <Card style={{ padding: small ? 14 : 22, gap: 14 }}>
+    <Card style={{ padding: small ? 14 : 20, gap: 12 }}>
       <View style={[between, s.wrap]}>
         <Title>
           {days.some((day) => day.date === now) ? '本周训练' : localDate(date).getMonth() + 1 + '月训练'}
@@ -407,6 +408,7 @@ const Week = React.memo(function Week({
           return (
             <Tap
               key={d}
+              haptic="selection"
               accessibilityLabel={dateLabel(d) + (completed ? ' 已完成训练' : rest ? ' 休息' : ' 训练')}
               accessibilityState={{ selected }}
               onPress={() => setDate(d)}
@@ -415,27 +417,27 @@ const Week = React.memo(function Week({
                 flexBasis: tiny ? '24%' : 0,
                 maxWidth: tiny ? '25%' : 45,
                 alignItems: 'center',
-                paddingTop: 10,
-                paddingBottom: 5,
-                borderRadius: 15,
-                gap: 6,
+                paddingTop: 9,
+                paddingBottom: 6,
+                borderRadius: radius.md,
+                gap: 5,
                 backgroundColor: selected ? C.blue : 'transparent',
               }}
             >
-              <Text style={{ fontSize: 15, color: selected ? 'white' : C.muted }}>{'一二三四五六日'[i]}</Text>
-              <Text style={[figures, { fontSize: 17, lineHeight: 23, color: selected ? 'white' : C.ink }]}>
+              <Text style={{ fontSize: 13, color: selected ? C.onPrimary : C.muted }}>{'一二三四五六日'[i]}</Text>
+              <Text style={[figures, { fontSize: 16, lineHeight: 22, color: selected ? C.onPrimary : C.ink }]}>
                 {localDate(d).getDate()}
               </Text>
-              <View style={{ height: 16, justifyContent: 'center' }}>
+              <View style={{ height: 15, justifyContent: 'center' }}>
                 {completed ? (
-                  <Check color={selected ? 'white' : C.green} size={16} strokeWidth={2.5} />
+                  <Check color={selected ? C.onPrimary : C.green} size={15} strokeWidth={2.6} />
                 ) : !rest ? (
                   <View
                     style={{
                       height: 6,
                       width: 6,
                       borderRadius: 3,
-                      backgroundColor: selected ? 'white' : C.blue,
+                      backgroundColor: selected ? C.onPrimary : C.blue,
                     }}
                   />
                 ) : null}
@@ -460,9 +462,9 @@ const Week = React.memo(function Week({
     </Card>
   );
 });
+
 const Habits = React.memo(function Habits({ date, currentDay }: Day) {
   const patch = useBody((s) => s.patch);
-
   const future = date > currentDay;
   const [history, show] = useState(false);
   const dates = useMemo(
@@ -473,45 +475,45 @@ const Habits = React.memo(function Habits({ date, currentDay }: Day) {
   const items = entries[0] || {};
   function toggle(name: Habit) {
     const log = useBody.getState().habits;
-    const items = log[date] || {};
-    patch({ habits: { ...log, [date]: { ...items, [name]: !items[name] } } });
+    const cur = log[date] || {};
+    patch({ habits: { ...log, [date]: { ...cur, [name]: !cur[name] } } });
   }
   return (
-    <Card style={{ gap: 10, padding: 22, flexGrow: 1, justifyContent: 'space-between' }}>
+    <Card style={{ gap: 8, padding: 18, flexGrow: 1, justifyContent: 'space-between' }}>
       <View style={[between, s.wrap]}>
         <Title>习惯打卡</Title>
         <Link label={history ? '收起' : '历史记录'} arrow={!history} onPress={() => show(!history)} />
       </View>
-      {future && <Hint>当天可以打卡。</Hint>}
       {habits.map(([name, Icon, color, bg]) => {
         const done = !!items[name];
         return (
           <Tap
+            haptic="light"
             accessibilityRole="checkbox"
             accessibilityState={{ checked: done }}
             accessibilityLabel={name}
             key={name}
             onPress={() => toggle(name)}
             disabled={future}
-            style={[row, { gap: 13, minHeight: 57 }]}
+            style={[row, { gap: 12, minHeight: 52 }]}
           >
-            <View style={{ backgroundColor: bg, padding: 11, borderRadius: 15 }}>
-              <Icon size={23} color={color} />
+            <View style={{ backgroundColor: bg, padding: 10, borderRadius: radius.md }}>
+              <Icon size={21} color={color} />
             </View>
-            <Text style={{ flex: 1, fontWeight: '600', fontSize: 17, color: C.ink }}>{name}</Text>
+            <Text style={{ flex: 1, fontWeight: '600', fontSize: 16, color: C.ink }}>{name}</Text>
             <View
               style={{
-                width: 25,
-                height: 25,
-                borderRadius: 14,
+                width: 24,
+                height: 24,
+                borderRadius: radius.full,
                 alignItems: 'center',
                 justifyContent: 'center',
                 borderWidth: done ? 0 : 1.6,
-                borderColor: '#C9D2DE',
-                backgroundColor: done ? C.blue : 'white',
+                borderColor: C.checkBorder,
+                backgroundColor: done ? C.blue : C.surface,
               }}
             >
-              {done && <Check size={16} color="white" strokeWidth={3} />}
+              {done && <Check size={15} color={C.onPrimary} strokeWidth={3} />}
             </View>
           </Tap>
         );
@@ -531,6 +533,7 @@ const Habits = React.memo(function Habits({ date, currentDay }: Day) {
     </Card>
   );
 });
+
 const Reminder = React.memo(function Reminder({ date, currentDay, session }: Day & { session: Session }) {
   const profile = useBody((s) => s.profile);
   const training = useBody((s) => s.training);
@@ -551,17 +554,17 @@ const Reminder = React.memo(function Reminder({ date, currentDay, session }: Day
         ? ['练完后记下感受。', '最近两次的完成情况和疲劳程度会影响下次训练量。']
         : ['先热身，疼痛时停下。', '从小幅度的活动开始，慢慢进入训练状态。'];
   return (
-    <Card style={{ gap: 10, backgroundColor: '#E7EEFF', padding: 22, flexGrow: 1, justifyContent: 'center' }}>
+    <Card style={{ gap: 8, backgroundColor: C.pale, padding: 16, flexGrow: 1, justifyContent: 'center' }}>
       <Tap
         style={[row, { gap: 10, minHeight: 40 }]}
         onPress={() => show(!expanded)}
         accessibilityState={{ expanded }}
       >
-        <Lightbulb size={21} color={C.blue} />
-        <Text style={{ color: '#244EC7', fontSize: 16, fontWeight: '600', flex: 1 }}>{copy[0]}</Text>
+        <Lightbulb size={19} color={C.blue} />
+        <Text style={{ color: C.blueStrong, fontSize: 15, fontWeight: '600', flex: 1 }}>{copy[0]}</Text>
         <ChevronRight
           color={C.blue}
-          size={19}
+          size={18}
           style={{ transform: [{ rotate: expanded ? '90deg' : '0deg' }] }}
         />
       </Tap>
@@ -574,16 +577,19 @@ const Reminder = React.memo(function Reminder({ date, currentDay, session }: Day
     </Card>
   );
 });
+
 export default function TodayScreen(props: Props) {
-  const { date, currentDay, train, eat, setup, setDate } = props;
+  const { date, currentDay, train, eat, onPhotoMeal, setup, setDate } = props;
   const week = useWeek(date);
   const session = week.days.find((day) => day.date === date)!.session;
   const day = { date, currentDay };
   const { wide } = useLayout();
-  const gaps = wide ? 20 : 12;
+  const gaps = wide ? 18 : 12;
   const actions = (
     <>
-      {date <= currentDay && <MealShortcut key={date} {...day} eat={eat} rest={session.rest} />}
+      {date <= currentDay && (
+        <MealShortcut key={date} {...day} eat={eat} onPhotoMeal={onPhotoMeal} rest={session.rest} />
+      )}
       <Training {...day} train={train} session={session} />
       <QuickWeight key={date} {...day} />
     </>
@@ -614,36 +620,65 @@ export default function TodayScreen(props: Props) {
     </View>
   );
 }
+
 const s = StyleSheet.create({
-  heading: { fontSize: 19, fontWeight: '700', color: C.ink, flexShrink: 1 },
-  primaryText: { fontSize: 16, fontWeight: '700', color: 'white', flexShrink: 1 },
+  heading: { fontSize: 18, fontWeight: '700', color: C.ink, flexShrink: 1 },
+  primaryText: { fontSize: 16, fontWeight: '700', color: C.onPrimary, flexShrink: 1 },
   mealOption: {
-    minHeight: 44,
-    borderRadius: 10,
+    flex: 1,
+    minWidth: 56,
+    minHeight: 40,
+    borderRadius: radius.sm,
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: C.bg,
   },
-  quick: { ...row, flex: 1, gap: 7, justifyContent: 'center', backgroundColor: C.pale, borderRadius: 14 },
+  mealOptionActive: {
+    backgroundColor: C.pale,
+  },
+  cameraPill: {
+    ...row,
+    gap: 5,
+    minHeight: 38,
+    paddingHorizontal: 11,
+    borderRadius: radius.full,
+    backgroundColor: C.pale,
+  },
+  supplementCard: {
+    gap: 4,
+    minHeight: 48,
+    padding: 12,
+    borderRadius: radius.md,
+    backgroundColor: C.bg,
+  },
+  quick: {
+    ...row,
+    flex: 1,
+    gap: 7,
+    minHeight: 44,
+    justifyContent: 'center',
+    backgroundColor: C.pale,
+    borderRadius: radius.md,
+  },
   quickText: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: C.blue },
-  unit: { fontSize: 14, color: C.muted },
+  meta: { fontSize: 13, lineHeight: 19, color: C.muted, flexShrink: 1 },
   wrap: { flexWrap: 'wrap', gap: 6 },
-  detail: { fontSize: 15, color: C.muted, flexShrink: 1 },
   action: {
     justifyContent: 'center',
-    borderRadius: 24,
-    paddingHorizontal: 22,
+    borderRadius: radius.full,
+    paddingHorizontal: 20,
     paddingVertical: 8,
     minHeight: 44,
     gap: 8,
   },
-  num: { fontSize: 16, lineHeight: 22 },
+  num: { fontSize: 15, lineHeight: 21, color: C.ink, fontWeight: '700' },
   chevron: {
-    width: 30,
-    height: 32,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
+    borderRadius: radius.sm,
     backgroundColor: C.bg,
   },
 });

@@ -53,9 +53,9 @@ export const colors = {
   habitStretchSoft: '#FFF1E4',
   habitSleep: '#8054D7',
   habitSleepSoft: '#F1EDFF',
-  macroProtein: '#315EED',
-  macroCarbs: '#12947F',
-  macroFat: '#E7792E',
+  macroProtein: '#3A6CF7',
+  macroCarbs: '#F5A443',
+  macroFat: '#20B599',
   chartMissing: '#A8B5CA',
 } as const;
 

@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react-native';
 import { Dialog, useDialog } from '../components/Dialog';
+import { ChoiceChips } from '../components/ui/ChoiceChips';
+import { Collapsible } from '../components/ui/Collapsible';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { StatusBanner } from '../components/ui/StatusBanner';
 import { useBody } from '../store/body';
 import type { Area } from '../types';
-import { between, Button, C, Card, fieldStyle, figures, Hint, Link, row, Tap, Title } from '../ui';
+import { between, Button, C, Card, fieldStyle, figures, Hint, Link, radius, row, Tap, Title } from '../ui';
 import { addDays, today } from '../utils/date';
 import { goals, targetsFor } from '../utils/calculations';
 import { warnings } from '../utils/safety';
@@ -29,7 +33,8 @@ import {
 import Trend from './Trend';
 
 const modes: Metric[] = [...fields, 'bmi'];
-const periods = [7, 28, 84];
+const periods = [7, 28, 84] as const;
+const periodLabels: Record<(typeof periods)[number], string> = { 7: '7天', 28: '4周', 84: '12周' };
 const phases: Phase[] = ['受限', '恢复中', '已恢复'];
 const levels: Severity[] = ['轻度', '中度', '重度'];
 const short = (date: string) => date.slice(5).replace('-', '/');
@@ -44,10 +49,10 @@ function Editor({
   children: React.ReactNode;
 }) {
   return (
-    <Dialog motion={motion}>
+    <Dialog motion={motion} sheet>
       <ScrollView
         style={s.dialog}
-        contentContainerStyle={{ padding: 20, gap: 16 }}
+        contentContainerStyle={{ padding: 18, gap: 14 }}
         keyboardShouldPersistTaps="handled"
       >
         <View style={between}>
@@ -64,10 +69,12 @@ function Editor({
 
 export function MeasurementEditor({
   initial,
+  quickWeight = false,
   close,
   saved,
 }: {
   initial: string;
+  quickWeight?: boolean;
   close: () => void;
   saved: (day: string, metric: Metric) => void;
 }) {
@@ -80,8 +87,10 @@ export function MeasurementEditor({
   const now = today();
   const [day, setDay] = useState(initial);
   const [draft, setDraft] = useState<Draft>({});
+  const [moreOpen, setMoreOpen] = useState(!quickWeight);
   const [notice, setNotice] = useState('');
   const [confirm, setConfirm] = useState(false);
+
   const update = (date: string, next = draft) => {
     setNotice('');
     setConfirm(false);
@@ -89,6 +98,16 @@ export function MeasurementEditor({
     setDraft(next);
   };
   const current: Values | undefined = metrics.entries[day];
+  const lastKnownWeight = current?.weight ?? latestWeight(metrics) ?? (profile.weight || 60);
+
+  function nudgeWeight(delta: number) {
+    const raw = draft.weight ?? '';
+    const parsed = Number(raw.replace(',', '.'));
+    const base = raw.trim() !== '' && Number.isFinite(parsed) ? parsed : lastKnownWeight;
+    const nextVal = Math.min(350, Math.max(25, Number((base + delta).toFixed(1))));
+    update(day, { ...draft, weight: String(nextVal) });
+  }
+
   const save = () => {
     const checked = checkEntry(metrics, day, draft, today());
     if ('error' in checked) return setNotice(checked.error);
@@ -108,11 +127,36 @@ export function MeasurementEditor({
       () => saved(day, changed ?? 'weight'),
     );
   };
+
   const valid = validDay(day, now);
+  const quickDays = [
+    [now, '今天'],
+    [addDays(now, -1), '昨天'],
+    [addDays(now, -2), '前天'],
+  ] as const;
+  const extraFields = fields.filter((f) => f !== 'weight');
+
   return (
-    <Editor title="记录身体数据" motion={motion}>
-      <View style={[between, { flexWrap: 'wrap', minHeight: 32 }]}>
-        <Text style={s.label}>测量日期</Text>
+    <Editor title={quickWeight ? '记体重' : '记录身体数据'} motion={motion}>
+      <View style={[between, { flexWrap: 'wrap', gap: 6 }]}>
+        <View style={[row, { gap: 6, flexWrap: 'wrap' }]}>
+          {quickDays.map(([d, text]) => {
+            const active = day === d;
+            return (
+              <Tap
+                key={d}
+                haptic="selection"
+                accessibilityState={{ selected: active }}
+                onPress={() => update(d)}
+                style={[s.dayPill, active && { backgroundColor: C.pale, borderColor: C.blue }]}
+              >
+                <Text style={{ fontSize: 13, fontWeight: active ? '700' : '500', color: active ? C.blue : C.muted }}>
+                  {text}
+                </Text>
+              </Tap>
+            );
+          })}
+        </View>
         {day !== now && <Link label="回到今天" onPress={() => update(now)} />}
       </View>
       <View style={[row, { gap: 6 }]}>
@@ -122,7 +166,7 @@ export function MeasurementEditor({
           accessibilityLabel="前一天"
           onPress={() => update(addDays(day, -1))}
         >
-          <ChevronLeft size={22} color={C.ink} />
+          <ChevronLeft size={20} color={C.ink} />
         </Tap>
         <TextInput
           value={day}
@@ -147,28 +191,88 @@ export function MeasurementEditor({
           accessibilityLabel="后一天"
           onPress={() => update(addDays(day, 1))}
         >
-          <ChevronRight size={22} color={C.ink} />
+          <ChevronRight size={20} color={C.ink} />
         </Tap>
       </View>
-      <Hint>{current ? '留空保留原值。' : '只填测过的项目。'}</Hint>
-      {fields.map((key) => (
-        <View key={key} style={stackFields ? { gap: 6 } : [row, { gap: 12 }]}>
-          <Text style={[s.label, { minWidth: 56 }]}>{labels[key]}</Text>
-          <View style={[row, { gap: 8 }, !stackFields && { flex: 1 }]}>
-            <TextInput
-              accessibilityLabel={labels[key] + '，单位 ' + units[key]}
-              keyboardType="decimal-pad"
-              style={[fieldStyle, { flex: 1 }]}
-              value={draft[key] ?? ''}
-              onChangeText={(text) => update(day, { ...draft, [key]: text })}
-              placeholder={current?.[key] != null ? '原值 ' + current[key] : undefined}
-              placeholderTextColor={C.muted}
-            />
-            <Text style={{ minWidth: 28, fontSize: 15, color: C.muted }}>{units[key]}</Text>
+
+      {/* Primary focused Weight input with tactile quick-adjust steppers */}
+      <View style={s.weightFocusBox}>
+        <View style={[between, { flexWrap: 'wrap', gap: 6 }]}>
+          <Text style={s.label}>体重（kg）</Text>
+          <View style={[row, { gap: 6 }]}>
+            {([-0.5, 0.5] as const).map((delta) => (
+              <Tap
+                key={delta}
+                haptic="selection"
+                accessibilityLabel={`体重${delta > 0 ? '加' : '减'}0.5kg`}
+                onPress={() => nudgeWeight(delta)}
+                style={s.deltaPill}
+              >
+                <Text style={{ fontSize: 13, fontWeight: '600', color: C.blue }}>
+                  {delta > 0 ? '+0.5' : '-0.5'}
+                </Text>
+              </Tap>
+            ))}
           </View>
         </View>
-      ))}
-      {!!notice && <Hint style={{ color: C.red }}>{notice}</Hint>}
+        <View style={[row, { gap: 8 }]}>
+          <Tap
+            haptic="selection"
+            accessibilityLabel="体重减0.1kg"
+            onPress={() => nudgeWeight(-0.1)}
+            style={s.stepSquare}
+          >
+            <Minus size={18} color={C.blue} />
+          </Tap>
+          <TextInput
+            accessibilityLabel={'体重，单位 ' + units.weight}
+            keyboardType="decimal-pad"
+            style={[figures, fieldStyle, s.weightInput]}
+            value={draft.weight ?? ''}
+            onChangeText={(text) => update(day, { ...draft, weight: text })}
+            placeholder={current?.weight != null ? '原值 ' + current.weight : String(lastKnownWeight)}
+            placeholderTextColor={C.muted}
+            selectTextOnFocus
+          />
+          <Tap
+            haptic="selection"
+            accessibilityLabel="体重加0.1kg"
+            onPress={() => nudgeWeight(0.1)}
+            style={s.stepSquare}
+          >
+            <Plus size={18} color={C.blue} />
+          </Tap>
+        </View>
+      </View>
+
+      <Collapsible
+        label={moreOpen ? '收起体脂与围度' : '顺便记体脂与围度（选填）'}
+        accent
+        open={moreOpen}
+        onToggle={() => setMoreOpen(!moreOpen)}
+      >
+        <View style={{ gap: 10 }}>
+          {extraFields.map((key) => (
+            <View key={key} style={stackFields ? { gap: 6 } : [row, { gap: 12 }]}>
+              <Text style={[s.label, { minWidth: 56 }]}>{labels[key]}</Text>
+              <View style={[row, { gap: 8 }, !stackFields && { flex: 1 }]}>
+                <TextInput
+                  accessibilityLabel={labels[key] + '，单位 ' + units[key]}
+                  keyboardType="decimal-pad"
+                  style={[fieldStyle, { flex: 1 }]}
+                  value={draft[key] ?? ''}
+                  onChangeText={(text) => update(day, { ...draft, [key]: text })}
+                  placeholder={current?.[key] != null ? '原值 ' + current[key] : '选填'}
+                  placeholderTextColor={C.muted}
+                />
+                <Text style={{ minWidth: 28, fontSize: 14, color: C.muted }}>{units[key]}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      </Collapsible>
+
+      {!!notice && <StatusBanner tone={confirm ? 'warning' : 'danger'} text={notice} />}
       <Button onPress={save} label={confirm ? '确认数值并保存' : '保存记录'} />
     </Editor>
   );
@@ -201,65 +305,42 @@ function RecoveryEditor({ initial, close }: { initial?: Area; close: () => void 
   return (
     <Editor title="更新训练限制" motion={motion}>
       <Text style={s.label}>受限部位</Text>
-      <View style={s.wrap}>
-        {areas.map((area) => (
-          <Tap
-            key={area}
-            style={[s.choice, part === area && s.selected]}
-            onPress={() => {
-              if (part && area !== part) {
-                setSeverity(undefined);
-                setPhase(undefined);
-              }
-              setPart(area);
-            }}
-            accessibilityState={{ selected: part === area }}
-          >
-            <Text style={[s.label, part === area && s.highlight]}>{area}</Text>
-          </Tap>
-        ))}
-      </View>
+      <ChoiceChips
+        compact
+        values={areas}
+        value={part}
+        onPick={(area) => {
+          if (part && area !== part) {
+            setSeverity(undefined);
+            setPhase(undefined);
+          }
+          setPart(area);
+        }}
+      />
       <Text style={s.label}>恢复情况</Text>
-      <View style={s.wrap}>
-        {phases
-          .filter((p) => active || p !== '已恢复')
-          .map((p) => (
-            <Tap
-              key={p}
-              style={[s.choice, p === state && s.selected]}
-              onPress={() => setPhase(p)}
-              accessibilityState={{ selected: p === state }}
-            >
-              <Text style={[s.label, p === state && s.highlight]}>{p}</Text>
-            </Tap>
-          ))}
-      </View>
+      <ChoiceChips
+        compact
+        values={phases.filter((p) => active || p !== '已恢复')}
+        value={state}
+        onPick={setPhase}
+      />
       {!recovered && (
         <>
           <Text style={s.label}>受限程度</Text>
-          <View style={s.wrap}>
-            {levels.map((l) => (
-              <Tap
-                key={l}
-                style={[s.choice, l === level && s.selected]}
-                onPress={() => setSeverity(l)}
-                accessibilityState={{ selected: l === level }}
-              >
-                <Text style={[s.label, l === level && s.highlight]}>{l}</Text>
-              </Tap>
-            ))}
-          </View>
+          <ChoiceChips compact values={levels} value={level} onPick={setSeverity} />
         </>
       )}
       {risk && (
-        <Text accessibilityRole="alert" style={{ color: C.red, lineHeight: 23, fontSize: 15 }}>
-          {warnings[risk]} 更改部位记录不会解除安全暂停。
-        </Text>
+        <StatusBanner
+          tone="danger"
+          role="alert"
+          text={`${warnings[risk]} 更改部位记录不会解除安全暂停。`}
+        />
       )}
       {recovered ? (
         <Hint>仅在专业人员确认该部位已恢复后解除限制。其他部位的记录不变。</Hint>
       ) : level === '重度' ? (
-        <Hint style={{ color: C.red }}>请先停止运动，尽快就医评估。保存后会暂停计划。</Hint>
+        <StatusBanner tone="danger" text="请先停止运动，尽快就医评估。保存后会暂停计划。" />
       ) : (
         <Hint>恢复期间仍会避开受限部位。</Hint>
       )}
@@ -457,7 +538,7 @@ export default function BodyScreen({
   const metrics = useBody((s) => s.metrics);
   const profile = useBody((s) => s.profile);
   const [metric, setMetric] = useState<Metric>('weight');
-  const [days, setDays] = useState(28);
+  const [days, setDays] = useState<(typeof periods)[number]>(28);
   const [day, setDay] = useState<string>();
   const [edit, setEdit] = useState<string>();
   const [requestedPage, setPage] = useState(1);
@@ -474,28 +555,13 @@ export default function BodyScreen({
   const page = Math.min(requestedPage, pages);
   const pair = metric === 'weight' && repeatedWeight(metrics.entries, records, now);
   const needsHeight = metric === 'bmi' && !profile.height;
-  const periodsButtons = React.useMemo(
-    () =>
-      periods.map((n) => (
-        <Tap
-          key={n}
-          style={[s.period, days === n && { backgroundColor: 'white' }]}
-          accessibilityState={{ selected: n === days }}
-          onPress={() => {
-            setDays(n);
-            setDay(undefined);
-          }}
-        >
-          <Text style={[s.tabText, days === n && s.highlight]}>{n === 7 ? '7天' : n / 7 + '周'}</Text>
-        </Tap>
-      )),
-    [days],
-  );
+
   const modesButtons = React.useMemo(
     () =>
       modes.map((key) => (
         <Tap
           key={key}
+          haptic="selection"
           accessibilityState={{ selected: key === metric }}
           onPress={() => {
             setMetric(key);
@@ -514,13 +580,13 @@ export default function BodyScreen({
     if (date < points[0].date) setDays(84);
   };
   return (
-    <View style={{ gap: 16 }}>
+    <View style={{ gap: 14 }}>
       <Card elevated style={{ gap: 10, padding: 16 }}>
         <View style={[between, { flexWrap: 'wrap', gap: 8 }]}>
           <Title>测量趋势</Title>
-          <Tap onPress={() => setEdit(now)} style={s.add}>
-            <Plus color="white" size={18} />
-            <Text style={{ color: 'white', fontSize: 15, fontWeight: '600' }}>记数据</Text>
+          <Tap haptic="light" onPress={() => setEdit(now)} style={s.add}>
+            <Plus color={C.onPrimary} size={18} />
+            <Text style={{ color: C.onPrimary, fontSize: 15, fontWeight: '600' }}>记数据</Text>
           </Tap>
         </View>
         <View style={[row, { flexWrap: 'wrap', borderBottomColor: C.line, borderBottomWidth: 1 }]}>
@@ -543,7 +609,17 @@ export default function BodyScreen({
               <Hint>{needsHeight ? '缺少身高' : '暂无记录'}</Hint>
             )}
           </View>
-          <View style={[row, { backgroundColor: C.bg, borderRadius: 12, padding: 3 }]}>{periodsButtons}</View>
+          <SegmentedControl
+            compact
+            options={periods}
+            labels={periodLabels}
+            value={days}
+            onChange={(n) => {
+              setDays(n);
+              setDay(undefined);
+            }}
+            style={{ minWidth: 148 }}
+          />
         </View>
         {measured.length >= 2 ? (
           <>
@@ -553,13 +629,13 @@ export default function BodyScreen({
               onSelect={(i) => setDay(points[i].date)}
             />
             <View style={[row, { flexWrap: 'wrap', gap: 12, justifyContent: 'center' }]}>
-              <Hint style={{ fontSize: 14, fontVariant: ['tabular-nums'] }}>
+              <Hint style={{ fontVariant: ['tabular-nums'] }}>
                 已记 {measured.length} / {days} 天
               </Hint>
               {measured.length < days && (
                 <View style={[row, { gap: 6 }]}>
-                  <View style={{ width: 2, height: 9, backgroundColor: '#A8B5CA' }} />
-                  <Hint style={{ fontSize: 14 }}>未记录</Hint>
+                  <View style={{ width: 2, height: 9, backgroundColor: C.chartMissing }} />
+                  <Hint>未记录</Hint>
                 </View>
               )}
             </View>
@@ -597,16 +673,16 @@ export default function BodyScreen({
 
 const s = StyleSheet.create({
   dialog: {
-    backgroundColor: 'white',
+    backgroundColor: C.surface,
     flexGrow: 0,
     width: '100%',
-    maxWidth: 440,
-    maxHeight: '92%',
-    borderRadius: 20,
+    maxWidth: 450,
+    maxHeight: '94%',
+    borderRadius: radius.lg,
   },
   icon: { alignItems: 'center', justifyContent: 'center', width: 44, minHeight: 44 },
   label: { fontSize: 16, color: C.ink, fontWeight: '600' },
-  add: { ...row, paddingHorizontal: 15, gap: 5, borderRadius: 13, minHeight: 44, backgroundColor: C.blue },
+  add: { ...row, paddingHorizontal: 14, gap: 5, borderRadius: radius.md, minHeight: 44, backgroundColor: C.blue },
   tab: {
     flexGrow: 1,
     minWidth: 44,
@@ -619,16 +695,8 @@ const s = StyleSheet.create({
   },
   tabText: { fontSize: 15, color: C.muted, fontWeight: '500' },
   measurement: { fontSize: 16, color: C.ink, fontVariant: ['tabular-nums'] },
-  more: { color: C.muted, fontSize: 15 },
+  more: { color: C.muted, fontSize: 14 },
   highlight: { color: C.blue, fontWeight: '700' },
-  period: {
-    minWidth: 44,
-    minHeight: 40,
-    paddingHorizontal: 6,
-    borderRadius: 9,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   record: {
     paddingVertical: 12,
     borderTopColor: C.line,
@@ -636,15 +704,49 @@ const s = StyleSheet.create({
     minHeight: 46,
     gap: 8,
   },
-  wrap: { ...row, flexWrap: 'wrap', gap: 8 },
-  choice: {
-    minWidth: 44,
-    minHeight: 44,
+  dayPill: {
+    minHeight: 36,
+    minWidth: 52,
     paddingHorizontal: 12,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: C.line,
     backgroundColor: C.bg,
-    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  selected: { backgroundColor: C.pale },
+  weightFocusBox: {
+    backgroundColor: C.bg,
+    borderRadius: radius.md,
+    padding: 12,
+    gap: 10,
+  },
+  deltaPill: {
+    minHeight: 32,
+    minWidth: 48,
+    paddingHorizontal: 8,
+    borderRadius: radius.sm,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepSquare: {
+    width: 46,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weightInput: {
+    flex: 1,
+    backgroundColor: C.surface,
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '800',
+  },
 });

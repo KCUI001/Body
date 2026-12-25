@@ -24,7 +24,7 @@ export default function ProfileReceiptCard({
           accessibilityState={{ expanded }}
           onPress={() => expand(!expanded)}
         >
-          <Title style={{ flexShrink: 1, fontSize: 17 }}>{unsaved ? '档案仅在本次生效' : '档案已更新'}</Title>
+          <Title style={{ flexShrink: 1, fontSize: 16 }}>{unsaved ? '档案仅在本次生效' : '档案已更新'}</Title>
           <ChevronDown
             size={18}
             color={C.blue}

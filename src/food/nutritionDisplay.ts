@@ -1,10 +1,11 @@
+import { colors } from '../theme/colors';
 import type { Macros } from '../types';
 import { summary, type Entry, type Meal } from './model';
 
 export const nutrients = [
-  ['protein', '蛋白质', '#3A6CF7'],
-  ['carbs', '碳水', '#F5A443'],
-  ['fat', '脂肪', '#20B599'],
+  ['protein', '蛋白质', colors.macroProtein],
+  ['carbs', '碳水', colors.macroCarbs],
+  ['fat', '脂肪', colors.macroFat],
 ] as const;
 
 export function mealDisplay(meal: Meal, entries: Entry[], targets: Macros | null) {
