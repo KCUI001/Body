@@ -2,7 +2,7 @@
   "expo": {
     "name": "Body",
     "slug": "body",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "body",
@@ -24,11 +24,11 @@
         "NSCameraUsageDescription": "用于拍摄食物照片、营养成分表或扫描食品条形码以快速记录饮食",
         "NSPhotoLibraryUsageDescription": "用于从相册选择食物或营养成分表照片以快速记录饮食"
       },
-      "buildNumber": "7"
+      "buildNumber": "8"
     },
     "android": {
       "package": "com.body.app",
-      "versionCode": 7,
+      "versionCode": 8,
       "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",
